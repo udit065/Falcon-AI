@@ -251,9 +251,13 @@ class Store:
                 return Saved(duplicate=1)
             session.add(
                 ChainSnapshot(
-                    symbol=chain.symbol, expiry=chain.expiry, spot=chain.spot,
-                    legs=[pack_leg(leg) for leg in chain.legs], source=origin.source,
-                    data_ts=origin.data_ts, received_ts=origin.received_ts,
+                    symbol=chain.symbol,
+                    expiry=chain.expiry,
+                    spot=chain.spot,
+                    legs=[pack_leg(leg) for leg in chain.legs],
+                    source=origin.source,
+                    data_ts=origin.data_ts,
+                    received_ts=origin.received_ts,
                     status=origin.status.value,
                 )  # fmt: skip
             )

@@ -57,13 +57,14 @@ class BarBuilder:
     """Only bars that were watched from start to end are returned.
 
     A bar that was already running when the connection opened is dropped, and the gap is
-    filled from the exchange's history instead.
+    filled from the exchange's history instead. `dropped` lists those instruments.
     """
 
     def __init__(self, log: QualityLog, grace_seconds: float) -> None:
         self._log = log
         self._grace = timedelta(seconds=grace_seconds)
         self._state: dict[str, _Instrument] = {}
+        self.dropped: set[str] = set()
 
     def reset(self) -> None:
         """Call when the connection is lost: bars that were running are no longer whole."""
@@ -88,7 +89,7 @@ class BarBuilder:
             return None
         finished = None
         if bar is None or start > bar.start:
-            finished = self._finish(state)
+            finished = self._finish(key, state)
             bar = state.bar = _Bar(
                 start, trade.price, trade.price, trade.price, trade.price,
                 volume_before=before, volume=state.volume, oi=trade.oi,
@@ -112,18 +113,18 @@ class BarBuilder:
         out = []
         for key, state in self._state.items():
             if state.bar and state.bar.start + FIVE_MINUTES + self._grace <= moment:
-                candle = self._finish(state)
+                candle = self._finish(key, state)
                 if candle:
                     out.append((key, candle))
         return out
 
-    @staticmethod
-    def _finish(state: _Instrument) -> Candle | None:
+    def _finish(self, key: str, state: _Instrument) -> Candle | None:
         bar, state.bar = state.bar, None
         if bar is None:
             return None
         state.done = bar.start
         if not bar.whole:
+            self.dropped.add(key)
             return None
         return Candle(
             start=bar.start, timeframe=Timeframe.M5, open=bar.open, high=bar.high, low=bar.low,

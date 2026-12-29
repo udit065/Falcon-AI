@@ -62,8 +62,12 @@ class QualityLog:
             for (issue, source, subject), (count, detail) in pending.items():
                 session.add(
                     DataQualityLog(
-                        at=stamp, source=source, subject=subject[:96], issue=issue,
-                        detail=detail, count=count,
+                        at=stamp,
+                        source=source,
+                        subject=subject[:96],
+                        issue=issue,
+                        detail=detail,
+                        count=count,
                     )  # fmt: skip
                 )
 

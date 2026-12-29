@@ -79,9 +79,12 @@ class UpstoxClient:
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], datetime] = now,
     ) -> None:
+        # In a cloud session the network proxy adds the token, and none is visible here.
         token = token or secret("UPSTOX_ANALYTICS_TOKEN")
-        if not token:
-            raise UpstoxAuthError("UPSTOX_ANALYTICS_TOKEN is not set. See .env.example.")
+        self._has_token = bool(token)
+        headers = {"Accept": "application/json"}
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
         self._config = config
         self._log = log
         self._sleep = sleep
@@ -95,7 +98,7 @@ class UpstoxClient:
         )
         self._http = httpx.Client(
             base_url=BASE,
-            headers={"Accept": "application/json", "Authorization": f"Bearer {token}"},
+            headers=headers,
             timeout=config.request_timeout_seconds,
             follow_redirects=False,
             transport=transport,
@@ -113,6 +116,8 @@ class UpstoxClient:
             self._limiter.acquire()
             try:
                 response = self._http.get(path, params=params)
+            except httpx.ProxyError as error:  # The network settings block this address.
+                raise UpstoxError(f"{path}: the network refused the connection.") from error
             except httpx.TransportError as error:
                 problem = type(error).__name__
                 self._log.add(Issue.API_FAILURE, "upstox", path[:96], problem=problem)
@@ -129,7 +134,12 @@ class UpstoxClient:
                 problem = f"HTTP {response.status_code}"
             self._log.add(Issue.API_FAILURE, "upstox", path[:96], problem=problem)
             if response.status_code in (401, 403):
-                raise UpstoxAuthError(f"{path}: {problem}. Check or renew the Analytics Token.")
+                advice = (
+                    "Check or renew the Analytics Token."
+                    if self._has_token
+                    else "No token was found here: set UPSTOX_ANALYTICS_TOKEN (see .env.example)."
+                )
+                raise UpstoxAuthError(f"{path}: {problem}. {advice}")
             if response.status_code == 429:
                 self._sleep(_retry_after(response))
             elif response.status_code < 500 and response.status_code != 200:

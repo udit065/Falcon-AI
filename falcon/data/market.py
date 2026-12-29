@@ -52,9 +52,7 @@ class DbMarketData:
                 return tuple(bars[-limit:])
             need *= 2
 
-    def _rows(
-        self, key: str, timeframe: Timeframe, as_of: datetime, need: int
-    ) -> list[CandleRow]:
+    def _rows(self, key: str, timeframe: Timeframe, as_of: datetime, need: int) -> list[CandleRow]:
         """Oldest first; at least `need` rows when that many exist.
 
         Futures and options trade after 15:30, when the stock does not. Those bars are
@@ -96,9 +94,14 @@ class DbMarketData:
                 continue
             out.append(
                 Candle(
-                    start=start, timeframe=timeframe, open=part[0].open,
-                    high=max(r.high for r in part), low=min(r.low for r in part),
-                    close=part[-1].close, volume=sum(r.volume for r in part), oi=part[-1].oi,
+                    start=start,
+                    timeframe=timeframe,
+                    open=part[0].open,
+                    high=max(r.high for r in part),
+                    low=min(r.low for r in part),
+                    close=part[-1].close,
+                    volume=sum(r.volume for r in part),
+                    oi=part[-1].oi,
                 )  # fmt: skip
             )
         return out
@@ -180,9 +183,7 @@ class DbMarketData:
     def _quote(self, row: QuoteRow, as_of: datetime) -> Quote:
         status = worst(
             DataStatus(row.status),
-            freshness(
-                row.instrument_key, row.data_ts, as_of, self._config.quote_max_age_seconds
-            ),
+            freshness(row.instrument_key, row.data_ts, as_of, self._config.quote_max_age_seconds),
         )
         quote = Quote(
             instrument_key=row.instrument_key, ltp=row.ltp, bid=row.bid, ask=row.ask,

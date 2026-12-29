@@ -21,7 +21,7 @@ from falcon.data.history import History
 from falcon.data.quality import Issue, QualityLog
 from falcon.data.sessions import FIVE_MINUTES, in_session, is_derivative, market_open, slot
 from falcon.data.store import Store
-from falcon.data.upstox import FEED, UpstoxAuthError, UpstoxClient, UpstoxError
+from falcon.data.upstox import FEED, UpstoxAuthError, UpstoxClient
 
 # History needs a moment to include the bar that has just closed.
 _FILL_DELAY = timedelta(seconds=20)
@@ -78,7 +78,10 @@ class LiveFeed:
 
     async def run(self, stop: asyncio.Event) -> None:
         """Runs until `stop` is set. Only a rejected token ends it earlier."""
-        upkeep = asyncio.create_task(self._upkeep(stop))
+        helpers = [
+            asyncio.create_task(self._upkeep(stop)),
+            asyncio.create_task(self._repair(stop)),
+        ]
         failures = 0
         try:
             while not stop.is_set():
@@ -102,8 +105,9 @@ class LiveFeed:
                 await self._sleep(random.uniform(longest / 2, longest))
         finally:
             stop.set()
-            await upkeep
-            await asyncio.to_thread(self.maintain, True)
+            await asyncio.gather(*helpers)
+            await asyncio.to_thread(self.maintain)
+            await asyncio.to_thread(self.save_quotes, self._clock())
 
     async def _listen(self, socket: Any, stop: asyncio.Event) -> None:
         self.connections += 1
@@ -235,6 +239,9 @@ class LiveFeed:
         while not stop.is_set():
             # Closing bars stays on the event loop, where messages are handled too.
             self._ready.extend(self._bars.flush(self._clock()))
+            for key in self._bars.dropped:
+                self._holes.setdefault(key, self._clock() + _FILL_DELAY)
+            self._bars.dropped.clear()
             try:
                 await asyncio.to_thread(self.maintain)
             except Exception as error:  # A failed write or download is tried again.
@@ -244,53 +251,68 @@ class LiveFeed:
             except TimeoutError:
                 pass
 
-    def maintain(self, final: bool = False) -> None:
-        """Writes finished bars and quotes, and fills holes. Called about once a second."""
+    async def _repair(self, stop: asyncio.Event) -> None:
+        """Runs apart from the upkeep, because a download may have to wait for a rate limit."""
+        while not stop.is_set():
+            if await asyncio.to_thread(self.fill_one_hole):
+                continue
+            try:
+                await asyncio.wait_for(stop.wait(), 1)
+            except TimeoutError:
+                pass
+
+    def maintain(self) -> None:
+        """Writes finished bars, and once a minute the quotes. Called about once a second."""
         moment = self._clock()
         while self._ready:
             key, candle = self._ready[0]
             self._store.save_candles(key, [candle], FEED)
             self._ready.pop(0)
-        due = self._quotes_saved_at is None or (
+        if self._quotes_saved_at is None or (
             (moment - self._quotes_saved_at).total_seconds() >= self._config.quote_snapshot_seconds
-        )
-        if due or final:
-            self._note_silence(moment)
-            waiting = list(self._unsaved)
+        ):
+            self.save_quotes(moment)
+
+    def save_quotes(self, moment: datetime) -> None:
+        self._note_silence(moment)
+        waiting = list(self._unsaved)
+        self._unsaved.difference_update(waiting)
+        try:
             self._store.save_quotes([self._latest[key] for key in waiting])
-            self._unsaved.difference_update(waiting)
-            self._quotes_saved_at = moment
-            self._log.flush(moment)
-        if not final:
-            self._fill_holes(moment)
+        except Exception:
+            self._unsaved.update(waiting)
+            raise
+        self._quotes_saved_at = moment
+        self._log.flush(moment)
 
     def _note_silence(self, moment: datetime) -> None:
         """Records instruments with no update for five minutes while they should trade."""
+        if not self.connections or moment.astimezone(IST).weekday() >= 5:
+            return
         for key in self.keys:
-            if not in_session(key, moment) or moment.weekday() >= 5:
-                continue
             quote = self._latest.get(key)
-            if self.connections and (
+            if in_session(key, moment) and (
                 quote is None or moment - quote.provenance.received_ts > FIVE_MINUTES
             ):
                 self._log.add(Issue.SILENT, FEED, key)
 
-    def _fill_holes(self, moment: datetime, at_most: int = 20) -> None:
-        """A few at a time, so that new bars and quotes are still written promptly."""
-        ready = [key for key, when in self._holes.items() if when <= moment][:at_most]
-        for key in ready:
-            asked_for = self._holes[key]
-            try:
-                self._history.fill_today(key, Timeframe.M5)
-            except UpstoxAuthError:
-                raise
-            except UpstoxError:
-                self._holes[key] = moment + FIVE_MINUTES
-                self._log.add(Issue.GAP, FEED, key, why="history not available yet")
-                continue
-            # A reconnection during the download has set a later time: keep that one.
-            if self._holes.get(key) == asked_for:
-                del self._holes[key]
+    def fill_one_hole(self) -> bool:
+        """Loads the missing bars of one instrument. False when nothing is due."""
+        moment = self._clock()
+        key = next((k for k, when in list(self._holes.items()) if when <= moment), None)
+        if key is None:
+            return False
+        asked_for = self._holes[key]
+        try:
+            self._history.fill_today(key, Timeframe.M5)
+        except Exception as error:  # Try this one again later, and go on with the others.
+            self._holes[key] = moment + FIVE_MINUTES
+            self._log.add(Issue.GAP, FEED, key, why=type(error).__name__)
+            return True
+        # A reconnection during the download has set a later time: keep that one.
+        if self._holes.get(key) == asked_for:
+            del self._holes[key]
+        return True
 
     def latest(self, key: str) -> Quote | None:
         return self._latest.get(key)
