@@ -1,0 +1,23 @@
+# Module 6. The requirement document gives none of these numbers.
+rate: 0.061                  # provisional: 91-day T-bill yield, sets the fair futures premium
+max_age_minutes: 30          # provisional: one 15-minute bar plus the time it takes to arrive
+volume_sessions: 10          # provisional: sessions behind "normal" volume for the time of day
+min_volume_sessions: 5       # provisional: with fewer, relative volume is UNKNOWN
+trend_sessions: 5            # provisional: the longer OI comparison
+recent_minutes: 60           # provisional: the shorter OI comparison
+material_share: 0.05         # provisional: a month with this share of OI must have complete data
+min_price_move_pct: 0.3      # provisional: a smaller move is noise
+min_oi_change_pct: 0.5       # provisional: a smaller change is noise
+full_price_move_pct: 2.0     # provisional: full marks for price
+full_oi_change_pct: 5.0      # provisional: full marks for open interest
+full_relative_volume: 1.5    # provisional: full marks for volume
+low_relative_volume: 0.7     # provisional: below this the buildup carries a warning
+closing_weight: 0.5          # provisional: covering and unwinding close positions, so they count less
+buildup_weight: 0.8          # provisional
+basis_weight: 0.2            # provisional
+basis_scale_pct: 0.3         # provisional: a change this large in the futures premium is large
+max_basis_change_pct: 1.0    # provisional: a larger change is probably a dividend or bad data
+neutral_below: 0.2           # provisional: a weaker score is NEUTRAL
+max_price_move_pct: 25       # provisional: a larger move is probably an unadjusted split or bonus
+rollover_window_days: 7      # provisional: calendar days before expiry when rollover is reported
+rollover_cycles: 3           # provisional: past expiries that rollover is compared with
