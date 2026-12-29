@@ -1,1 +1,7 @@
-"""Not built yet. See docs/BUILD_PLAN.md for the piece that owns this package."""
+"""Module 19, false signal and trap detection. See `falcon.traps.detector`."""
+
+from falcon.traps.detector import FalseSignalDetector
+
+DETECTOR = FalseSignalDetector()
+
+__all__ = ["DETECTOR", "FalseSignalDetector"]

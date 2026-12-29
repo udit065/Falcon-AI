@@ -1,1 +1,1 @@
-"""Not built yet. See docs/BUILD_PLAN.md for the piece that owns this package."""
+"""The scanner: joins the data, the stock list, the engines and the strike selection."""

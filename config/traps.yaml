@@ -1,0 +1,53 @@
+# Module 19, false signals and traps. The document lists the checks but gives no numbers.
+# Everything marked provisional is a starting value that has not been tested on real data.
+
+# A trap in this list stops the setup. stale_data and duplicate_signal must stay: Part 6 of the
+# document rejects both. expired_signal must stay too. The other traps are warnings.
+block:                          # provisional, apart from those three
+  - stale_data
+  - duplicate_signal
+  - expired_signal
+  - wide_spread
+  - fake_breakout
+  - failed_breakdown
+  - liquidity_sweep
+  - event_risk
+# Without an answer to these checks there is no buy.
+block_if_unknown:               # provisional
+  - stale_data
+  - duplicate_signal
+  - wide_spread
+max_warnings: 2                 # provisional: more warning traps than this stop the setup together
+
+# Breakouts, breakdowns and sweeps, on 15-minute candles
+window: 6                       # provisional: candles in which a break or sweep is recent
+range_bars: 50                  # provisional: candles before the window that make the recent range
+opening_range_bars: 2           # provisional: 30 minutes, same as config/technical.yaml
+atr_period: 14                  # usual textbook length
+buffer_atr: 0.1                 # provisional: how far past a level counts as past it
+volume_sessions: 20             # provisional: sessions behind the usual volume
+min_volume_sessions: 10         # provisional
+min_volume_ratio: 1.0           # provisional: a breakout below the usual volume is weak
+
+# VWAP, on 5-minute candles
+vwap_window: 12                 # provisional: candles in which a VWAP cross is recent
+vwap_max_hold: 6                # provisional: held for at most this many candles, then lost
+vwap_whipsaw: 3                 # provisional: crosses inside the window that mean no direction
+vwap_min_bars: 6                # provisional: VWAP means little in the first minutes
+vwap_completeness: 0.9          # provisional: share of the day's candles needed
+
+timeframe_block: 2              # provisional: this many of 1d, 4h and 1h against the trade stop it
+
+# Options
+iv_sessions: 5                  # provisional: earlier closes behind the usual IV
+min_iv_sessions: 3              # provisional
+iv_spike_ratio: 1.25            # provisional: times the usual IV
+iv_spike_points: 0.03           # provisional: and at least this much higher (0.03 is 3 points)
+crush_iv_percentile: 90         # provisional: IV this high in its own year tends to fall
+max_crush_pct: 20               # provisional: share of the premium lost to IV and time
+holding_days: 3                 # provisional: same as config/strikes.yaml
+max_spread_pct: 3.0             # provisional: same as config/strikes.yaml
+
+event_days: 3                   # provisional: calendar days ahead, the holding period
+max_age_minutes: 15             # provisional: older quotes, chains and evidence are stale
+grace_minutes: 10               # provisional: how late the newest candle may be
