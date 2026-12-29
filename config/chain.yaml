@@ -1,0 +1,25 @@
+# Module 7. The requirement document gives none of these numbers.
+max_age_minutes: 15          # provisional: older chains are STALE
+min_days_to_expiry: 3        # provisional: the expiry read for positioning
+trade_min_days: 10           # provisional: the expiry read for liquidity, same as config/strikes.yaml
+lookback_minutes: 60         # provisional: change in OI, premium and price is measured over this
+trend_snapshots: 8           # provisional: newest snapshots kept as a series
+strikes_shown: 5             # provisional: strikes each side of the stock price in the table
+near_strikes: 2              # provisional: strikes each side of the stock price that are "near"
+min_oi_coverage: 0.8         # provisional: share of strikes with both CE and PE figures for a PCR
+min_oi_change_pct: 1.0       # provisional: OI change, as a share of all OI, for a divergence
+min_price_move_pct: 0.3      # provisional: a smaller stock move is noise
+iv_history_days: 252         # provisional: one year of sessions
+min_iv_history_days: 60      # provisional: below this, IV percentile is UNKNOWN
+unusual_sessions: 5          # provisional: earlier sessions, same time of day, behind "usual" volume
+min_unusual_sessions: 3      # provisional: with fewer, unusual activity is UNKNOWN
+unusual_multiple: 3.0        # provisional: times the usual volume
+unusual_min_lots: 100        # provisional: smaller volume is never unusual
+good_spread_pct: 0.5         # provisional: full marks
+max_spread_pct: 3.0          # provisional: no marks, same limit as config/strikes.yaml
+good_oi_lots: 1000           # provisional: full marks
+good_volume_lots: 1000       # provisional: full marks, for a whole session
+good_depth_lots: 5           # provisional: full marks for lots shown at the best bid and ask
+min_session_share: 0.2       # provisional: volume expected in the first minutes, as a share of a day
+best_legs: 3                 # provisional: a side is judged on this many of its best near strikes
+low_liquidity: 0.4           # provisional: below this there is a warning
