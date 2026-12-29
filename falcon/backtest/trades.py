@@ -1,5 +1,7 @@
 """One simulated option purchase, from decision to exit, for each way of exiting.
 
+The entry range, stop and targets are those of the live trade plan.
+
 Rules, all on the unfavourable side:
 - The order goes in `entry_delay_minutes` after the decision and pays the ask.
 - A stop is a market order. It fills at the stop or, after a gap, at the worse opening price,
@@ -22,7 +24,7 @@ from pydantic import AwareDatetime
 
 from falcon.backtest.config import BacktestConfig, ExitRule
 from falcon.backtest.market import REBUILT
-from falcon.contracts import Candle, Contract, DataStatus, MarketData, Quote, Timeframe
+from falcon.contracts import Candle, DataStatus, MarketData, Quote, Timeframe, TradePlan
 from falcon.contracts.models import Model
 from falcon.core.clock import IST, SESSION_OPEN
 from falcon.data.sessions import FIVE_MINUTES, at, last_trade_time
@@ -46,9 +48,9 @@ class Outcome(Model):
     exit_at: AwareDatetime
     exit: float
     why: Why
-    # Whether the bid reached 1R and 2R before the exit. For the probability engine.
-    reached_1r: bool
-    reached_2r: bool
+    # Whether the bid reached the plan's targets before the exit. For the probability engine.
+    reached_target1: bool
+    reached_target2: bool
     # The last bid of each day held, for the daily value of the portfolio.
     marks: dict[date, float]
     prices: Literal["recorded", "rebuilt", "synthetic"]
@@ -84,9 +86,8 @@ def _down(price: float, tick: float) -> float:
 
 
 def simulate(
-    contract: Contract,
+    plan: TradePlan,
     as_of: datetime,
-    decision_ask: float,
     data: MarketData,
     days: Sequence[date],
     cfg: BacktestConfig,
@@ -99,11 +100,11 @@ def simulate(
     rules = rules or cfg.exits
     today = as_of.astimezone(IST).date()
     days = [d for d in days if d >= today]
+    contract = plan.contract
     key = contract.instrument_key
 
     send = as_of + timedelta(minutes=cfg.entry_delay_minutes)
     drop = as_of + timedelta(minutes=cfg.entry_window_minutes)
-    ceiling = decision_ask * (1 + cfg.max_chase_pct / 100)
     entry, seen = None, False
     for now, _ in _grid(days[:1], send - timedelta(seconds=1)):
         if now > drop:
@@ -112,7 +113,7 @@ def simulate(
         if not usable(quote, now, cfg):
             continue
         seen = True
-        if quote.ask <= ceiling:  # type: ignore[union-attr, operator]
+        if quote.ask <= plan.entry_high:  # type: ignore[union-attr, operator]
             entry = (now, quote)
             break
     if entry is None:
@@ -122,10 +123,12 @@ def simulate(
 
     open_: dict[str, _Position] = {}
     for name, rule in rules.items():
-        stop = _down(paid * (1 - rule.stop_pct / 100), contract.tick_size)
-        if stop >= paid:
-            return "the premium is too small for a stop"
-        open_[name] = _Position(rule, bought_at, paid, stop, quote.bid)
+        stop = _down(
+            plan.entry - (plan.entry - plan.stop_loss) * rule.stop_scale, contract.tick_size
+        )
+        if quote.bid <= stop:
+            return "the price fell to the stop before the entry"
+        open_[name] = _Position(plan, rule, bought_at, stop, quote.bid)
     kinds = {_kind(quote.provenance.source)}
     done: dict[str, Outcome] = {}
 
@@ -134,8 +137,8 @@ def simulate(
         kind = next(k for k in ("synthetic", "rebuilt", "recorded") if k in kinds)
         done[name] = Outcome(
             entry_at=bought_at, entry=paid, stop=p.stop, target=p.target, exit_at=moment,
-            exit=max(price, 0.0), why=why, reached_1r=p.best >= paid + p.risk,
-            reached_2r=p.best >= paid + 2 * p.risk, marks=dict(p.marks), prices=kind,
+            exit=max(price, 0.0), why=why, reached_target1=p.best >= plan.target1,
+            reached_target2=p.best >= plan.target2, marks=dict(p.marks), prices=kind,
         )  # fmt: skip
 
     last_bid, last_at = quote.bid, bought_at
@@ -183,11 +186,10 @@ def _new_bars(
 
 class _Position:
     def __init__(
-        self, rule: ExitRule, bought_at: datetime, paid: float, stop: float, bid: float
+        self, plan: TradePlan, rule: ExitRule, bought_at: datetime, stop: float, bid: float
     ) -> None:
         self.stop = stop
-        self.risk = paid - stop
-        self.target = round(paid + self.risk * rule.target_r, 4)
+        self.target = (plan.target1, plan.target2, plan.target3)[rule.target - 1]
         self.until = bought_at + timedelta(days=rule.holding_days)
         self.best = bid
         self.marks = {bought_at.astimezone(IST).date(): bid}

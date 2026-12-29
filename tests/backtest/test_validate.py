@@ -100,7 +100,7 @@ def _with_smc(good):
     rng = np.random.default_rng(5)
     out = []
     for s in market(0.4, seed=8):
-        won = next(iter(s.candidates.values())).outcomes["standard"].reached_2r
+        won = next(iter(s.candidates.values())).outcomes["standard"].reached_target2
         says = won if good else rng.random() < 0.4
         points = {**s.points, Component.SMC: (10.0, 0.0) if says else (0.0, 10.0)}
         out.append(s.model_copy(update={"points": points}))
@@ -150,4 +150,4 @@ def test_settings_file_is_valid_and_the_gap_covers_every_exit():
     assert cfg.portfolio.capital == 5_000_000
     assert cfg.standard_exit == "standard"
     with pytest.raises(ValidationError, match="gap_days"):
-        config(exits={"standard": ExitRule(stop_pct=30, target_r=2, holding_days=30)})
+        config(exits={"standard": ExitRule(holding_days=30)})

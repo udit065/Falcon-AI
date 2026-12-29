@@ -24,16 +24,21 @@ from falcon.contracts import (
     Evidence,
     EvidenceEngine,
     MarketData,
+    OptionLeg,
     OptionType,
     Stock,
     Timeframe,
+    TradePlan,
     TrapDetector,
     Universe,
 )
 from falcon.contracts.models import Model
 from falcon.core.clock import IST
 from falcon.data.sessions import at, in_session
-from falcon.pipeline.score import rate
+from falcon.decision.config import PlanConfig
+from falcon.decision.config import load as load_decision
+from falcon.decision.plan import build, usual_range
+from falcon.decision.score import rate
 
 log = logging.getLogger(__name__)
 
@@ -68,6 +73,7 @@ class Collector:
         selector: ContractSelector,
         cfg: BacktestConfig,
         traps: TrapDetector | None = None,
+        plans: PlanConfig | None = None,
     ) -> None:
         self._data = data
         self._universe = universe
@@ -75,6 +81,7 @@ class Collector:
         self._selector = selector
         self._cfg = cfg
         self._traps = traps
+        self._plans = plans or load_decision().plan
         self._noted: set[tuple[str, type]] = set()
 
     def day(
@@ -153,7 +160,7 @@ class Collector:
     ) -> Candidate:  # fmt: skip
         pick = self._selector.pick(stock, side, as_of, self._data, self._universe)
         leg = pick.leg
-        if leg is None or leg.quote.ask is None:
+        if leg is None:
             return Candidate(why_not=f"no contract: {pick.reasons[0]}")
         blockers: tuple[str, ...] = ()
         if self._traps is not None:
@@ -161,7 +168,10 @@ class Collector:
                 stock, side, as_of, self._data, evidence=evidence, leg=leg, signals=()
             )
             blockers = tuple(f.kind.value for f in report.blockers)
-        found = simulate(leg.contract, as_of, leg.quote.ask, self._data, calendar, self._cfg)
+        plan = self._plan(stock, leg, as_of)
+        if isinstance(plan, str):
+            return Candidate(why_not=f"no trade plan: {plan}")
+        found = simulate(plan, as_of, self._data, calendar, self._cfg)
         filled = isinstance(found, dict)
         return Candidate(
             contract=leg.contract,
@@ -170,6 +180,14 @@ class Collector:
             outcomes=found if filled else {},
             why_not=None if filled else found,
         )
+
+    def _plan(self, stock: Stock, leg: OptionLeg, as_of: datetime) -> TradePlan | str:
+        """The same plan that the decision engine would make."""
+        key, cfg = stock.instrument_key, self._plans
+        now = self._data.candles(key, Timeframe.M5, as_of, 1)[-1].close
+        daily = self._data.candles(key, Timeframe.D1, as_of, cfg.range_days + 1)
+        found = build(leg, now, usual_range(daily, cfg.range_days), cfg)
+        return found if isinstance(found, str) else found.plan
 
     def _note(self, what: str, stock: Stock, as_of: datetime, error: Exception) -> None:
         kind = (what, type(error))

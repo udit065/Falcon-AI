@@ -28,15 +28,10 @@ from falcon.data.config import load as load_data_config
 from falcon.data.market import DbMarketData
 from falcon.data.sessions import at
 from falcon.strikes import SELECTOR
+from falcon.traps import DETECTOR
 from falcon.universe import StoredUniverse
 
 PACKAGE = Path(__file__).parents[1]
-
-
-def trap_detector():
-    from falcon import traps
-
-    return getattr(traps, "DETECTOR", None)
 
 
 def open_market(engine: Engine, cfg: BacktestConfig, assume_universe: bool):
@@ -118,7 +113,7 @@ def _start(url: str, assume_universe: bool) -> None:
     assert_paper_only()
     cfg = load()
     market, universe = open_market(make_engine(url), cfg, assume_universe)
-    _collector = Collector(market, universe, engines(), SELECTOR, cfg, trap_detector())
+    _collector = Collector(market, universe, engines(), SELECTOR, cfg, DETECTOR)
 
 
 def _day(day: date, calendar: Sequence[date], symbols: Sequence[str] | None) -> list[Setup]:

@@ -1,8 +1,9 @@
 from datetime import date, timedelta
 
 import pytest
-from backtest_helpers import KEY, MONDAY, Prices, bar, config, contract, ist
+from backtest_helpers import KEY, MONDAY, Prices, bar, config, contract, ist, plan
 
+from falcon.backtest.config import ExitRule
 from falcon.backtest.trades import Why, simulate
 from falcon.contracts import DataStatus
 
@@ -10,8 +11,8 @@ DAYS = [MONDAY + timedelta(days=i) for i in range(5)]
 NOW = ist(MONDAY, 11)
 
 
-def go(prices, *, ask=101.0, days=DAYS, option=None, **changes):
-    found = simulate(option or contract(), NOW, ask, prices, days, config(**changes))
+def go(prices, *, days=DAYS, option=None, **changes):
+    found = simulate(plan(option), NOW, prices, days, config(**changes))
     return found if isinstance(found, str) else found["standard"]
 
 
@@ -22,7 +23,7 @@ def test_entry_pays_the_ask_after_the_delay():
     assert out.entry == 101
     assert min(prices.asked) == ist(MONDAY, 11, 5)
     assert out.stop == pytest.approx(70.7)
-    assert out.target == pytest.approx(101 + 2 * 30.3)
+    assert out.target == 161.6
 
 
 def test_price_that_ran_away_is_not_chased():
@@ -67,7 +68,7 @@ def test_stop_from_quotes_alone_sells_at_the_bid():
 def test_target_never_fills_better_than_the_target():
     out = go(Prices([(ist(MONDAY, 13), 400)]))
     assert (out.why, out.exit) == (Why.TARGET, out.target)
-    assert out.reached_1r and out.reached_2r
+    assert out.reached_target1 and out.reached_target2
 
 
 def test_a_bar_with_both_stop_and_target_is_a_stop():
@@ -114,3 +115,20 @@ def test_options_trade_until_1545_since_december_2026():
     assert (out.why, out.exit_at) == (Why.STOP, ist(MONDAY, 15, 40))
     assert out.exit_at.date() == MONDAY
     assert KEY.startswith("NSE_FO|")
+
+
+def test_each_exit_rule_uses_the_same_entry():
+    rules = {
+        "standard": ExitRule(),
+        "tight": ExitRule(stop_scale=0.5),
+        "near": ExitRule(target=1),
+    }
+    prices = Prices([(ist(MONDAY, 12), 80), (ist(MONDAY, 13), 135)])
+    found = simulate(plan(), NOW, prices, DAYS, config(exits=rules))
+    assert {o.entry_at for o in found.values()} == {ist(MONDAY, 11, 5)}
+    assert [found[n].why for n in rules] == [Why.TIME, Why.STOP, Why.TARGET]
+    assert found["standard"].reached_target1 and not found["standard"].reached_target2
+
+
+def test_no_purchase_after_the_price_fell_to_the_stop():
+    assert go(Prices([(ist(MONDAY, 11, 5), 65)])) == "the price fell to the stop before the entry"

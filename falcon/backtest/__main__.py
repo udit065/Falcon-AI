@@ -31,6 +31,7 @@ from falcon.core.db import create_all, make_engine
 from falcon.core.registry import engines
 from falcon.core.safety import assert_paper_only
 from falcon.strikes import SELECTOR
+from falcon.traps import DETECTOR
 
 
 def main(arguments: list[str] | None = None) -> int:
@@ -87,7 +88,7 @@ def _demo(options) -> int:
     stocks = universe.stocks(market.end.date())
     calendar = trading_days(guarded, stocks, date(2026, 1, 1), market.end.date())
     days = [d for d in calendar if options.first is None or d >= options.first][-8:]
-    collector = Collector(guarded, universe, engines(), SELECTOR, cfg, runner.trap_detector())
+    collector = Collector(guarded, universe, engines(), SELECTOR, cfg, DETECTOR)
     setups = []
     for day in days:
         setups += collector.day(day, calendar)

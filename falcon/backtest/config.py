@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import date, time
-from typing import Annotated, Self
+from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -19,11 +19,11 @@ class Settings(BaseModel):
 
 
 class ExitRule(Settings):
-    """Stop and target are set from the entry premium. One R is the entry less the stop."""
+    """A way to use the stop and targets of the live trade plan."""
 
-    stop_pct: Annotated[float, Field(gt=0, lt=100)]
-    target_r: Positive
-    holding_days: Count  # calendar days
+    stop_scale: Annotated[float, Field(gt=0, le=2)] = 1  # times the plan's distance to the stop
+    target: Literal[1, 2, 3] = 2
+    holding_days: Count = 3  # calendar days
 
 
 class PortfolioConfig(Settings):
@@ -55,13 +55,12 @@ class BacktestConfig(Settings):
     scan_times: Annotated[tuple[time, ...], Field(min_length=1)] = (time(10, 15), time(14, 15))
     entry_delay_minutes: Annotated[int, Field(ge=5, multiple_of=5)] = 5
     entry_window_minutes: Count = 15
-    max_chase_pct: Percent = 2
     max_quote_age_minutes: Positive = 15
     slippage_pct: Percent = 0.5
     assumed_spread_pct: Annotated[float, Field(gt=0, lt=100)] = 2.0
     expiry_exit_days: Annotated[int, Field(ge=0)] = 4
     exits: Annotated[dict[str, ExitRule], Field(min_length=1)] = {
-        "standard": ExitRule(stop_pct=30, target_r=2, holding_days=3)
+        "standard": ExitRule()
     }
     portfolio: PortfolioConfig = PortfolioConfig()
     min_scores: Annotated[tuple[Share, ...], Field(min_length=1)] = (0.25, 0.45, 0.65)

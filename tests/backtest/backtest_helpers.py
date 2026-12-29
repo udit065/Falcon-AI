@@ -14,6 +14,7 @@ from falcon.contracts import (
     Provenance,
     Quote,
     Timeframe,
+    TradePlan,
 )
 from falcon.core.clock import IST
 
@@ -29,6 +30,13 @@ def contract(expiry=date(2027, 1, 25), symbol="TESTCO", kind="CE", lot=100):
     return Contract(
         instrument_key=KEY, symbol=symbol, kind=kind, expiry=expiry, strike=1000, lot_size=lot,
         tick_size=0.05, trading_symbol=f"{symbol} 1000 {kind}",
+    )  # fmt: skip
+
+
+def plan(option=None):
+    return TradePlan(
+        contract=option or contract(), entry=101, entry_low=99, entry_high=103, stop_loss=70.7,
+        target1=131.3, target2=161.6, target3=191.9, risk_reward=2, expected_holding="3 days",
     )  # fmt: skip
 
 
@@ -72,7 +80,7 @@ def bar(start, open_, high, low, close):
 
 def config(**changes):
     values = {
-        "exits": {"standard": ExitRule(stop_pct=30, target_r=2, holding_days=3)},
+        "exits": {"standard": ExitRule()},
         "min_scores": (0.25, 0.65),
         "min_leads": (0.1,),
         **changes,
@@ -112,8 +120,8 @@ def setup(
     outcome = Outcome(
         entry_at=as_of + timedelta(minutes=5), entry=entry, stop=entry * 0.7, target=entry * 1.6,
         exit_at=ist(day, 14) + timedelta(days=days_held), exit=entry * (1 + 0.3 * result),
-        why=Why.STOP if result < 0 else Why.TARGET, reached_1r=result >= 1,
-        reached_2r=result >= 2, marks={day: entry}, prices=prices,
+        why=Why.STOP if result < 0 else Why.TARGET, reached_target1=result >= 1,
+        reached_target2=result >= 2, marks={day: entry}, prices=prices,
     )  # fmt: skip
     candidate = Candidate(
         contract=contract(symbol=symbol, kind=side.value, lot=lot), volume_lots=volume_lots,
