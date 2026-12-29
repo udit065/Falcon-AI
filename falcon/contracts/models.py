@@ -7,7 +7,16 @@ from typing import Annotated, Any, Literal, Self
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
-from falcon.contracts.enums import Bias, Component, DataStatus, Decision, OptionType, Timeframe
+from falcon.contracts.enums import (
+    Bias,
+    Component,
+    DataStatus,
+    Decision,
+    OptionType,
+    Timeframe,
+    TrapKind,
+    TrapState,
+)
 from falcon.core.safety import assert_tradeable_underlying
 
 Price = Annotated[float, Field(gt=0, allow_inf_nan=False)]
@@ -269,3 +278,58 @@ class Signal(Model):
             if self.plan.contract.kind != entry or self.plan.contract.symbol != self.symbol:
                 raise ValueError("The plan's contract does not match the decision.")
         return self
+
+
+class ScheduledEvent(Model):
+    """A dated event that can move a stock, such as results or a board meeting."""
+
+    name: str
+    on: date
+    symbol: str | None = Field(default=None, description="None means the whole market")
+    provenance: Provenance
+
+
+class TrapFinding(Model):
+    """The answer of one Module 19 check."""
+
+    kind: TrapKind
+    state: TrapState
+    blocks: bool = False
+    detail: str = Field(min_length=1)
+    metrics: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _check(self) -> Self:
+        if self.blocks and self.state is TrapState.CLEAR:
+            raise ValueError("A clear check cannot block a trade.")
+        return self
+
+
+class TrapReport(Model):
+    """Module 19 output for buying one option type on one stock.
+
+    A blocked setup must not become a buy signal. A check without data is UNKNOWN,
+    never CLEAR, and every check is always listed.
+    """
+
+    symbol: str
+    option_type: OptionType
+    as_of: AwareDatetime
+    findings: tuple[TrapFinding, ...]
+
+    @model_validator(mode="after")
+    def _every_check_once(self) -> Self:
+        if sorted(f.kind for f in self.findings) != sorted(TrapKind):
+            raise ValueError("A trap report needs each check exactly once.")
+        return self
+
+    def of(self, state: TrapState) -> tuple[TrapFinding, ...]:
+        return tuple(f for f in self.findings if f.state is state)
+
+    @property
+    def blockers(self) -> tuple[TrapFinding, ...]:
+        return tuple(f for f in self.findings if f.blocks)
+
+    @property
+    def blocked(self) -> bool:
+        return bool(self.blockers)

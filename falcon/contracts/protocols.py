@@ -13,8 +13,12 @@ from falcon.contracts.models import (
     ContractPick,
     Evidence,
     OptionChain,
+    OptionLeg,
     Quote,
+    ScheduledEvent,
+    Signal,
     Stock,
+    TrapReport,
 )
 
 
@@ -78,3 +82,29 @@ class ContractSelector(Protocol):
         data: MarketData,
         universe: Universe,
     ) -> ContractPick: ...
+
+
+@runtime_checkable
+class TrapDetector(Protocol):
+    def check(
+        self,
+        stock: Stock,
+        option_type: OptionType,
+        as_of: datetime,
+        data: MarketData,
+        *,
+        evidence: Sequence[Evidence] = (),
+        leg: OptionLeg | None = None,
+        signals: Sequence[Signal] | None = None,
+        events: Sequence[ScheduledEvent] | None = None,
+        signal_id: str | None = None,
+        expires_at: datetime | None = None,
+    ) -> TrapReport:
+        """Look for reasons not to buy `option_type`.
+
+        `evidence` is what the engines said at `as_of`, and `leg` the option that would be
+        bought. `signals` are the earlier signals and `events` the known calendar: an empty
+        sequence means there are none, None means nobody looked. When an existing signal is
+        checked again, `signal_id` and `expires_at` are its own.
+        """
+        ...

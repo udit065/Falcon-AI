@@ -59,6 +59,31 @@ class Component(StrEnum):
     AI_MODEL = "ai_model"
 
 
+class TrapKind(StrEnum):
+    """The fourteen checks of Module 19."""
+
+    FAKE_BREAKOUT = "fake_breakout"
+    FAILED_BREAKDOWN = "failed_breakdown"
+    VWAP_TRAP = "vwap_trap"
+    LIQUIDITY_SWEEP = "liquidity_sweep"
+    OI_DIVERGENCE = "oi_divergence"
+    LOW_VOLUME_BREAKOUT = "low_volume_breakout"
+    TIMEFRAME_CONFLICT = "timeframe_conflict"
+    IV_SPIKE = "iv_spike"
+    PREMIUM_CRUSH = "premium_crush"
+    WIDE_SPREAD = "wide_spread"
+    STALE_DATA = "stale_data"
+    EXPIRED_SIGNAL = "expired_signal"
+    DUPLICATE_SIGNAL = "duplicate_signal"
+    EVENT_RISK = "event_risk"
+
+
+class TrapState(StrEnum):
+    CLEAR = "CLEAR"
+    TRAP = "TRAP"
+    UNKNOWN = "UNKNOWN"
+
+
 INITIAL_WEIGHTS: dict[Component, int] = {
     Component.TREND_STRUCTURE: 15,
     Component.SMC: 10,

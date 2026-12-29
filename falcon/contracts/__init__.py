@@ -8,6 +8,8 @@ from falcon.contracts.enums import (
     Decision,
     OptionType,
     Timeframe,
+    TrapKind,
+    TrapState,
 )
 from falcon.contracts.models import (
     Candle,
@@ -20,14 +22,18 @@ from falcon.contracts.models import (
     Probability,
     Provenance,
     Quote,
+    ScheduledEvent,
     Signal,
     Stock,
     TradePlan,
+    TrapFinding,
+    TrapReport,
 )
 from falcon.contracts.protocols import (
     ContractSelector,
     EvidenceEngine,
     MarketData,
+    TrapDetector,
     Universe,
 )
 
@@ -35,5 +41,6 @@ __all__ = [
     "INITIAL_WEIGHTS", "Bias", "Candle", "Component", "Contract", "ContractPick",
     "ContractSelector", "DataStatus", "Decision", "Evidence", "EvidenceEngine", "Greeks",
     "MarketData", "OptionChain", "OptionLeg", "OptionType", "Probability", "Provenance", "Quote",
-    "Signal", "Stock", "Timeframe", "TradePlan", "Universe",
+    "ScheduledEvent", "Signal", "Stock", "Timeframe", "TradePlan", "TrapDetector", "TrapFinding",
+    "TrapKind", "TrapReport", "TrapState", "Universe",
 ]  # fmt: skip
