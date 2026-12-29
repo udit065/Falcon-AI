@@ -1,1 +1,7 @@
-"""Not built yet. See docs/BUILD_PLAN.md for the piece that owns this package."""
+"""Module 9: chooses the option contract, or none."""
+
+from falcon.strikes.selector import StrikeSelector
+
+SELECTOR = StrikeSelector()
+
+__all__ = ["SELECTOR", "StrikeSelector"]
