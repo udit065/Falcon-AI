@@ -1,7 +1,3 @@
-# Scanner. Component weights come from the requirement document (Module 20); these numbers don't.
-watch_min_score: 25          # provisional: out of 100, for the stronger direction
-watch_min_lead: 10           # provisional: points by which it must beat the other direction
-watch_min_coverage: 50       # provisional: weight, out of 100, that had valid data
+# Scanner. When a stock is worth watching or buying is in config/decision.yaml.
 price_max_age_seconds: 600   # provisional: an older stock price means NO TRADE
-signal_valid_minutes: 15     # provisional
 workers: 0                   # processes that scan side by side; 0 is automatic

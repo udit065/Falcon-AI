@@ -1,29 +1,25 @@
 """The scanner: every stock, every engine, one stored signal each.
 
-It says WATCH or NO TRADE and nothing else. A BUY needs traps, risk and a tested minimum
-score, which belong to the decision engine.
+It gathers the evidence; `falcon.decision` turns it into WATCH, NO TRADE or a BUY.
 """
 
 from __future__ import annotations
 
 import json
 import logging
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Executor
 from dataclasses import dataclass, field
-from datetime import datetime, time, timedelta
+from datetime import datetime, time
 
 from falcon.contracts import (
-    Bias,
     ContractPick,
-    ContractSelector,
     DataStatus,
     Decision,
     Evidence,
     EvidenceEngine,
     MarketData,
-    OptionType,
     Signal,
     Stock,
     Timeframe,
@@ -32,10 +28,10 @@ from falcon.contracts import (
 from falcon.core.clock import IST, bar_close
 from falcon.data.quality import freshness
 from falcon.data.sessions import at, day_final_time, slot
+from falcon.decision import DecisionEngine, Rating
 from falcon.pipeline import workers
 from falcon.pipeline.config import PipelineConfig
 from falcon.pipeline.memo import Memo
-from falcon.pipeline.score import Rating, rate
 from falcon.pipeline.store import ScanStore, signal_id
 
 log = logging.getLogger(__name__)
@@ -65,8 +61,9 @@ class Row:
 
     @property
     def rank(self) -> tuple:
-        watch = self.signal.decision is Decision.WATCH
-        return (not watch, -self.rating.score, -self.rating.coverage, self.signal.symbol)
+        order = {Decision.BUY_CE: 0, Decision.BUY_PE: 0, Decision.WATCH: 1}
+        place = order.get(self.signal.decision, 2)
+        return (place, -self.rating.score, -self.rating.coverage, self.signal.symbol)
 
 
 @dataclass
@@ -86,14 +83,14 @@ class Scanner:
         data: MarketData,
         universe: Universe,
         engines: Mapping[str, EvidenceEngine],
-        selector: ContractSelector,
+        decider: DecisionEngine,
         store: ScanStore | None,
         config: PipelineConfig,
     ) -> None:
         self._data = data
         self._universe = universe
         self._engines = engines
-        self._selector = selector
+        self._decider = decider
         self._store = store
         self._config = config
         self._logged: set[tuple[str, type]] = set()
@@ -113,12 +110,22 @@ class Scanner:
         if stocks is None:
             stocks = self._universe.stocks(as_of.astimezone(IST).date())
         result = ScanResult(as_of)
-        jobs = [pool.submit(workers.examine, s, as_of) for s in stocks] if pool else None
+        # Read once here: a repeated BUY must be seen even when workers do the examining.
+        live: dict[str, list[Signal]] = defaultdict(list)
+        assert self._store is not None
+        for signal in self._store.live_buys(as_of):
+            live[signal.symbol].append(signal)
+        jobs = (
+            [pool.submit(workers.examine, s, as_of, live[s.symbol]) for s in stocks]
+            if pool
+            else None
+        )
         for i, stock in enumerate(stocks):
             try:
-                row, failures = jobs[i].result() if jobs else self.examine(stock, as_of)
+                row, failures = (
+                    jobs[i].result() if jobs else self.examine(stock, as_of, live[stock.symbol])
+                )
                 result.failed_engines += failures
-                assert self._store is not None
                 self._store.save(row.signal)
                 result.rows.append(row)
             except Exception as error:
@@ -134,8 +141,11 @@ class Scanner:
         log.warning("%s failed: %r", what, error, exc_info=kind not in self._logged)
         self._logged.add(kind)
 
-    def examine(self, stock: Stock, as_of: datetime) -> tuple[Row, Counter[str]]:
-        """One stock, without storing it. Also returns which engines failed."""
+    def examine(
+        self, stock: Stock, as_of: datetime, signals: Sequence[Signal] | None = None
+    ) -> tuple[Row, Counter[str]]:
+        """One stock, without storing it. Also returns which engines failed. `signals` are the
+        earlier BUY signals still valid; None means nobody looked, which prevents a BUY."""
         failures: Counter[str] = Counter()
         # Every engine reads much the same data, so each stock's reads are kept until it is done.
         data, universe = Memo(self._data), Memo(self._universe)
@@ -154,95 +164,27 @@ class Scanner:
                 )
             evidence += found
 
-        rating = rate(evidence)
-        against = self._against(stock, as_of, data, rating)
-        pick = None
-        if not against and rating.direction:
-            try:
-                pick = self._selector.pick(stock, rating.direction, as_of, data, universe)
-            except Exception as error:
-                self._note(f"strike selection of {stock.symbol}", error)
-                failures["strikes"] += 1
-                against = [f"Strike selection failed ({type(error).__name__})."]
-            else:
-                if pick.leg is None:
-                    against = [f"No suitable {rating.direction} contract: {pick.reasons[0]}"]
-        signal = self._signal(stock, as_of, evidence, rating, pick, against)
-        return Row(signal, rating, pick), failures
+        outcome = self._decider.decide(
+            stock, as_of, evidence, data, universe,
+            signal_id=signal_id(stock.symbol, as_of), signals=signals,
+            problems=self._price_problems(stock, as_of, data),
+        )  # fmt: skip
+        for name, error in outcome.failures.items():
+            self._note(f"{name} of {stock.symbol}", error)
+            failures[name] += 1
+        return Row(outcome.signal, outcome.rating, outcome.pick), failures
 
-    def _against(
-        self, stock: Stock, as_of: datetime, data: MarketData, rating: Rating
-    ) -> list[str]:
-        """Why this stock is not worth watching. Empty when it is."""
-        cfg = self._config
-        why = []
+    def _price_problems(self, stock: Stock, as_of: datetime, data: MarketData) -> list[str]:
         bars = data.candles(stock.instrument_key, Timeframe.M5, as_of, 1)
         if not bars:
-            why.append("The stock price is UNKNOWN.")
-        else:
-            seen = bar_close(bars[-1].start, Timeframe.M5)
-            if (
-                freshness(stock.instrument_key, seen, as_of, cfg.price_max_age_seconds)
-                is not DataStatus.VALID
-            ):
-                why.append(f"The stock price is STALE: the newest is from {seen:%d %b %H:%M}.")
-        if rating.coverage < cfg.watch_min_coverage:
-            why.append(
-                f"Only {rating.coverage:.0f} of 100 points had valid data; "
-                f"{cfg.watch_min_coverage:.0f} needed."
-            )
-        if rating.score < cfg.watch_min_score:
-            why.append(f"Score {rating.score:.1f} is below {cfg.watch_min_score:g}.")
-        if rating.direction is None or rating.lead < cfg.watch_min_lead:
-            why.append(
-                f"No clear direction: {rating.bullish:.1f} bullish, {rating.bearish:.1f} bearish."
-            )
-        return why
-
-    def _signal(
-        self,
-        stock: Stock,
-        as_of: datetime,
-        evidence: Sequence[Evidence],
-        rating: Rating,
-        pick: ContractPick | None,
-        against: Sequence[str],
-    ) -> Signal:
-        side = {OptionType.CE: Bias.BULLISH, OptionType.PE: Bias.BEARISH, None: None}[
-            rating.direction
-        ]
-        support = [e for e in evidence if e.bias is side]
-        reasons = list(against)
-        if not against:
-            assert pick is not None and pick.leg is not None
-            reasons = [
-                f"{side} evidence {rating.score:.1f}, opposite {rating.score - rating.lead:.1f}, "
-                f"with {rating.coverage:.0f} of 100 points covered.",
-                f"Contract to watch: {pick.leg.contract.trading_symbol}.",
-                *pick.reasons,
-            ]
-        reasons += [f"{e.component}: {reason}" for e in support for reason in e.reasons]
-        qualities = [
-            p.quality
-            for e in evidence
-            if e.status is DataStatus.VALID
-            for p in e.provenance
-            if p.quality is not None
-        ]
-        return Signal(
-            id=signal_id(stock.symbol, as_of),
-            symbol=stock.symbol,
-            decision=Decision.NO_TRADE if against else Decision.WATCH,
-            as_of=as_of,
-            expires_at=as_of + timedelta(minutes=self._config.signal_valid_minutes),
-            score=rating.score,
-            coverage=rating.coverage,
-            data_quality=min(qualities, default=None),
-            evidence=tuple(evidence),
-            reasons=tuple(reasons),
-            risk_warnings=tuple(f"{e.component}: {w}" for e in evidence for w in e.warnings),
-            invalidation=tuple(f"{e.component}: {x}" for e in support for x in e.invalidation),
-        )
+            return ["The stock price is UNKNOWN."]
+        seen = bar_close(bars[-1].start, Timeframe.M5)
+        status = freshness(
+            stock.instrument_key, seen, as_of, self._config.price_max_age_seconds
+        )  # fmt: skip
+        if status is DataStatus.VALID:
+            return []
+        return [f"The stock price is STALE: the newest is from {seen:%d %b %H:%M}."]
 
 
 def _check(

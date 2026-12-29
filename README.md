@@ -29,7 +29,9 @@ python -m falcon.data live              # live prices and option chains; leave i
 python -m falcon.pipeline scan          # in a second window: the ranked table
 ```
 
-The scanner says WATCH or NO TRADE. WATCH is not a buy signal, and the score is not a chance of profit.
+Each stock gets a decision with its reasons, risks and what would invalidate it. A WATCH shows the option, entry range, stop and three targets, but it is not a buy signal, and the score is not a chance of profit.
+
+BUY CE and BUY PE stay switched off until three things exist: a minimum score that backtests support (`min_buy_score` in `config/decision.yaml`), the portfolio risk check, and a probability validated on past trades.
 
 ## Layout
 

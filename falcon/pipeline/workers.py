@@ -8,11 +8,12 @@ from __future__ import annotations
 import logging
 import multiprocessing
 import os
+from collections.abc import Sequence
 from concurrent.futures import ProcessPoolExecutor
 from datetime import datetime
 from typing import Any
 
-from falcon.contracts import Stock
+from falcon.contracts import Signal, Stock
 
 _scanner: Any = None  # one per worker process
 
@@ -37,19 +38,21 @@ def _start(database_url: str) -> None:
     from falcon.core.safety import assert_paper_only
     from falcon.data.config import load as load_data_config
     from falcon.data.market import DbMarketData
+    from falcon.decision import DecisionEngine
     from falcon.pipeline.config import load
     from falcon.pipeline.scan import Scanner
     from falcon.strikes import SELECTOR
+    from falcon.traps import DETECTOR
     from falcon.universe import StoredUniverse
 
     assert_paper_only()
     logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(levelname)s %(message)s")
     engine = make_engine(database_url)
     _scanner = Scanner(
-        DbMarketData(engine, load_data_config()), StoredUniverse(engine), engines(), SELECTOR,
-        None, load(),
+        DbMarketData(engine, load_data_config()), StoredUniverse(engine), engines(),
+        DecisionEngine(SELECTOR, DETECTOR), None, load(),
     )  # fmt: skip
 
 
-def examine(stock: Stock, as_of: datetime) -> Any:
-    return _scanner.examine(stock, as_of)
+def examine(stock: Stock, as_of: datetime, signals: Sequence[Signal]) -> Any:
+    return _scanner.examine(stock, as_of, signals)
