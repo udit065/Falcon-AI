@@ -13,7 +13,9 @@ from falcon.contracts import Candle, Contract, MarketData, Stock, Timeframe
 from falcon.core.clock import IST, now
 from falcon.data.history import History
 
-NEAR = 0.08  # provisional: strikes this far beyond the stock's range are loaded too
+# Provisional. Strikes this far beyond the stock's range are loaded too: the Greeks engine checks
+# its model on several out-of-the-money strikes on each side.
+NEAR = 0.15
 DAYS_BEFORE_EXPIRY = 50  # the strike rules look at most 45 days ahead
 
 

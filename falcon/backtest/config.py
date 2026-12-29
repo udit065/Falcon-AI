@@ -52,7 +52,7 @@ class ValidationConfig(Settings):
 class BacktestConfig(Settings):
     """See config/backtest.yaml for what each value means."""
 
-    scan_times: Annotated[tuple[time, ...], Field(min_length=1)] = (time(10, 15), time(14, 15))
+    scan_times: Annotated[tuple[time, ...], Field(min_length=1)] = (time(10, 30), time(14, 15))
     entry_delay_minutes: Annotated[int, Field(ge=5, multiple_of=5)] = 5
     entry_window_minutes: Count = 15
     max_quote_age_minutes: Positive = 15

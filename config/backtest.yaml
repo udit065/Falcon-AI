@@ -1,7 +1,7 @@
 # Module 23, backtesting. The requirement document names the tests but gives no numbers.
 
 # When to look for trades, and how an order is filled.
-scan_times: ["10:15", "12:15", "14:15"]  # provisional
+scan_times: ["10:30", "12:30", "14:15"]  # provisional: from 10:30, an hour-old chain is from today
 entry_delay_minutes: 5       # provisional: from decision to order
 entry_window_minutes: 15     # provisional: after this an unfilled order is dropped
 max_quote_age_minutes: 15    # provisional: older prices can neither fill nor close a trade

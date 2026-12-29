@@ -111,8 +111,11 @@ def _run(options) -> int:
                 probe.setdefault(stock.symbol, stock)
     # Trades may end after the last tested day, so the calendar goes on to today.
     calendar = trading_days(market, list(probe.values()), options.first, today)
+    wanted = [d for d in calendar if d <= last]
+    days = [d for d in wanted if universe.stocks(d)]
     engine.dispose()
-    days = [d for d in calendar if d <= last]
+    if len(days) < len(wanted):
+        _say(f"{len(wanted) - len(days)} days left out: no stock list was stored for them.")
     if not days:
         print("No stored stock list or prices for these days. See the README.")
         return 1

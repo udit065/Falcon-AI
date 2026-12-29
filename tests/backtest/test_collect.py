@@ -112,3 +112,14 @@ def test_refuses_to_start_when_live_trading_is_asked_for(name, monkeypatch):
     monkeypatch.setenv(name, "true")
     with pytest.raises(SafetyViolation):
         main(["run", "--demo"])
+
+
+def test_a_run_from_the_database_leaves_out_days_without_a_stock_list(
+    tmp_path, monkeypatch, capsys
+):
+    from falcon.backtest.__main__ import main
+
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'empty.sqlite'}")
+    monkeypatch.chdir(tmp_path)
+    assert main(["run", "--from", "2026-12-01", "--to", "2026-12-10"]) == 1
+    assert "No stored stock list" in capsys.readouterr().out
