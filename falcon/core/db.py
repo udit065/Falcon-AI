@@ -194,6 +194,30 @@ class FillRow(Base):
     )
 
 
+class EquityRow(Base):
+    """What the paper account was worth, recorded while it is watched."""
+
+    __tablename__ = "paper_equity"
+    at: Mapped[datetime] = mapped_column(primary_key=True)
+    equity: Mapped[float]
+    payload: Mapped[dict]
+
+
+class HaltRow(Base):
+    """The emergency stop. Rows are only added; the newest one says whether trading is on.
+
+    `drawdown_reset` marks the moment the owner accepted a drawdown: the peak is measured
+    afresh from there. Ending an emergency stop does not do that by itself.
+    """
+
+    __tablename__ = "trading_halt"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    at: Mapped[datetime]
+    halted: Mapped[bool]
+    drawdown_reset: Mapped[bool]
+    reason: Mapped[str] = mapped_column(String(256))
+
+
 class ExternalEvent(Provenanced, Base):
     """News, results, corporate actions, deals and flows: one table, told apart by `kind`."""
 
