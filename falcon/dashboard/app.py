@@ -206,9 +206,7 @@ def idea(signal: Signal, moment: datetime, short: bool = False) -> None:
             st.session_state["stock"] = signal.symbol
             st.switch_page(PAGES["stock"])
         if signal.expires_at <= moment:
-            st.warning(
-                f"Expired at {views.when(signal.expires_at)}. Do not use these old prices."
-            )
+            st.warning(f"Expired at {views.when(signal.expires_at)}. Do not use these old prices.")
         if plan:
             boxes = st.columns(6)
             for box, (label, value) in zip(

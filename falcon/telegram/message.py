@@ -1,0 +1,86 @@
+"""The text of an alert. Everything in it comes from the stored `Signal`."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from html import escape
+
+from falcon.contracts import Decision, Signal
+from falcon.dashboard.views import missing_for_buy, readable, when
+
+MAX_LENGTH = 4096  # Telegram's limit, counted after the HTML is read
+MAX_LINE = 220
+HEAD = {
+    Decision.BUY_CE: "🟢 BUY CE",
+    Decision.BUY_PE: "🔴 BUY PE",
+    Decision.HOLD: "🔵 HOLD",
+    Decision.EXIT: "🟠 EXIT",
+    Decision.WATCH: "👀 WATCH (not a buy signal)",
+}
+
+
+def _listed(title: str, lines: Sequence[str], limit: int) -> list[str]:
+    if not lines:
+        return []
+    shown = [readable(x) for x in lines[:limit]]
+    out = [
+        f"\n<b>{title}</b>",
+        *(f"• {escape(x if len(x) <= MAX_LINE else x[: MAX_LINE - 1] + '…')}" for x in shown),
+    ]
+    if len(lines) > limit:
+        out.append(f"• and {len(lines) - limit} more in the dashboard")
+    return out
+
+
+def text(signal: Signal, max_lines: int = 5, made_up: bool = False) -> str:
+    """Telegram HTML. It always says that this is a paper trade, and when it expires."""
+    out = ["🧪 <b>MADE-UP EXAMPLE, not a real stock</b>"] if made_up else []
+    out.append(f"<b>{HEAD[signal.decision]}: {escape(signal.symbol)}</b>")
+    plan = signal.plan
+    if plan:
+        c = plan.contract
+        out += [
+            f"Option: <b>{c.strike:g} {c.kind}</b>, expiry {c.expiry:%d %b %Y}, lot {c.lot_size}",
+        ]
+        if signal.decision in (Decision.HOLD, Decision.EXIT):
+            out.append(f"Bought around: {plan.entry:.2f}, stop {plan.stop_loss:.2f}")
+        else:
+            out += [
+                f"Entry: <b>{plan.entry_low:.2f} to {plan.entry_high:.2f}</b>",
+                f"Stop loss: <b>{plan.stop_loss:.2f}</b>",
+                f"Targets: <b>{plan.target1:.2f} / {plan.target2:.2f} / {plan.target3:.2f}</b>",
+                f"Hold: {escape(plan.expected_holding)}",
+            ]
+    out.append(
+        f"Confidence score: {signal.score:.0f} of 100 (not a chance of profit), "
+        f"with data for {signal.coverage:.0f}%"
+    )
+    chance = signal.probability
+    if chance and chance.calibrated:
+        out.append(
+            f"Probability: target 1 {chance.target1:.0%}, target 2 {chance.target2:.0%}, "
+            f"stop {chance.stop_loss:.0%}"
+        )
+    else:
+        out.append("Probability: UNKNOWN, not tested yet")
+    missing = missing_for_buy(signal)
+    if signal.decision is Decision.WATCH:
+        out += _listed("Why it is not a BUY", missing, max_lines)
+    reasons = [r for r in signal.reasons if not r.startswith("Not a BUY: ")]
+    out += _listed("Reasons", reasons, max_lines)
+    out += _listed("Risks", signal.risk_warnings, max_lines)
+    out += _listed("Forget it if", signal.invalidation, max_lines)
+    out.append(
+        f"\nMade {when(signal.as_of)}, valid until {when(signal.expires_at)} IST.\n"
+        "Paper trade only. Falcon places no orders."
+    )
+    return "\n".join(out)
+
+
+def fitted(signal: Signal, max_lines: int = 5, made_up: bool = False) -> str:
+    """Shorter lists until the alert fits. Prices are never cut."""
+    for lines in range(max_lines, 0, -1):
+        found = text(signal, lines, made_up)
+        if len(found) <= MAX_LENGTH:
+            return found
+    raise ValueError(f"The alert for {signal.symbol} is too long.")
