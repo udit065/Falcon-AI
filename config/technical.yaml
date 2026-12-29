@@ -1,0 +1,37 @@
+# Module 3, technical analysis. The requirement document names the indicators but gives no
+# settings. Indicator lengths are the usual textbook ones. Everything marked provisional is a
+# starting value that has not been tested on real data.
+
+momentum_timeframe: 1h          # Module 4: 1H is "direction confirmation"
+opening_range_minutes: 30       # provisional
+swing_span: 2                   # provisional: bars on each side of a swing point
+neutral_band: 0.15              # provisional: a total below this is NEUTRAL
+
+# How much each group of signals counts. Related indicators share one vote, because the
+# document says that more indicators do not make a better signal.
+price_weights:                  # provisional
+  momentum: 0.5
+  breakout: 0.35
+  rejection: 0.15
+volume_weights:                 # provisional
+  vwap_position: 0.4
+  relative_volume: 0.3
+  volume_breakout: 0.3
+
+breakout_buffer_atr: 0.1        # provisional: how far past a level a close must be
+breakout_window: 4              # provisional: 15-minute bars in which a breakout is fresh
+volume_breakout_ratio: 1.5      # provisional: times the usual volume for that time of day
+volume_sessions: 20             # provisional: sessions in the usual volume
+min_volume_sessions: 10         # provisional
+rejection_wick: 0.5             # provisional: wick as a share of the bar's range
+level_tolerance_atr: 0.25       # provisional
+exhaustion_rsi: 75              # provisional: and 25 on the downside
+exhaustion_stretch_atr: 2.5     # provisional: distance from the 20 EMA
+exhaustion_factor: 0.5          # provisional: strength is multiplied by this
+rsi_scale: 20                   # provisional: RSI 70 or 30 is a full vote
+macd_scale_atr: 0.25            # provisional: a histogram of this many ATRs is a full vote
+cci_scale: 100                  # provisional
+holding_vote: 0.5               # provisional: price outside yesterday's range, no fresh breakout
+rejection_range_atr: 0.5        # provisional: smaller bars are ignored
+vwap_completeness: 0.9          # provisional: share of 5-minute bars needed to trust VWAP
+grace_minutes: 10               # provisional: how late the newest candle may be
