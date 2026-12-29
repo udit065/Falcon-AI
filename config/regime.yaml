@@ -1,0 +1,51 @@
+# Module 16, market regime. The requirement document names the inputs but gives no numbers:
+# everything marked provisional is a starting value that has not been tested on real data.
+
+bank_index: "NSE_INDEX|Nifty Bank"
+vix: "NSE_INDEX|India VIX"
+midcap_index: "NSE_INDEX|NIFTY MIDCAP 100"
+
+# The direction score. A missing input adds 0, so it lowers the strength.
+direction_weights:              # provisional
+  nifty: 0.40
+  bank_nifty: 0.15
+  sectors: 0.15                 # share of sectors in an uptrend
+  breadth: 0.20                 # share of F&O stocks above their 50-day average
+  advance_decline: 0.10         # F&O stocks up against down since the last close
+sideways_below: 0.2             # provisional
+
+breadth_average_sessions: 50    # the usual breadth average
+min_breadth_stocks: 20          # provisional
+min_breadth_share: 0.7          # provisional: share of the universe that must have data
+min_sectors: 8                  # provisional
+
+vix_sessions: 252               # one year
+min_vix_sessions: 100           # provisional
+realised_sessions: 20           # provisional
+high_volatility_percentile: 80  # provisional
+low_volatility_percentile: 20   # provisional
+high_volatility_factor: 0.7     # provisional: strength is multiplied by this
+
+# Risk-on: money prefers cyclical sectors and mid caps, and VIX falls.
+cyclical: [private_banks, psu_banks, metals, auto, realty, capital_goods]  # provisional
+defensive: [fmcg, pharma]       # provisional
+risk_weights: {sectors: 0.5, midcaps: 0.25, vix: 0.25}                     # provisional
+vix_change_scale_pct: 20        # provisional: a VIX change over 10 sessions that is large
+risk_band: 0.25                 # provisional
+
+event_factor: 0.5               # provisional: strength is multiplied by this
+shock_moves: 2.5                # provisional: NIFTY's move today, in usual daily moves
+vix_shock_pct: 15               # provisional: rise since the last close
+
+# Known market-wide events, until the events engine (piece P) supplies them.
+# RBI: press release 2025-2026/2306 of 23 March 2026, last day of each meeting.
+events_from: 2026-04-01
+events_until: 2027-03-31
+events:
+  - {date: 2026-04-08, name: RBI policy decision}
+  - {date: 2026-06-05, name: RBI policy decision}
+  - {date: 2026-08-05, name: RBI policy decision}
+  - {date: 2026-10-07, name: RBI policy decision}
+  - {date: 2026-12-04, name: RBI policy decision}
+  - {date: 2027-02-01, name: Union Budget (usual date; not confirmed)}
+  - {date: 2027-02-05, name: RBI policy decision}
