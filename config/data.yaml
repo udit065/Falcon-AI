@@ -13,3 +13,27 @@ chain_refresh_seconds: 600 # provisional
 # How much history to load the first time.
 five_minute_history_days: 180
 daily_history_days: 1100
+
+# Indices stored as context for the sector and regime engines. They are never traded.
+context_indices:
+  - "NSE_INDEX|Nifty 50"
+  - "NSE_INDEX|Nifty Bank"
+  - "NSE_INDEX|India VIX"
+  - "NSE_INDEX|NIFTY MIDCAP 100"
+  - "NSE_INDEX|Nifty Pvt Bank"
+  - "NSE_INDEX|Nifty PSU Bank"
+  - "NSE_INDEX|Nifty FinSerExBnk"
+  - "NSE_INDEX|Nifty Capital Mkt"
+  - "NSE_INDEX|Nifty IT"
+  - "NSE_INDEX|Nifty Auto"
+  - "NSE_INDEX|Nifty Pharma"
+  - "NSE_INDEX|NIFTY HEALTHCARE"
+  - "NSE_INDEX|Nifty FMCG"
+  - "NSE_INDEX|Nifty Metal"
+  - "NSE_INDEX|NIFTY OIL AND GAS"
+  - "NSE_INDEX|Nifty Realty"
+  - "NSE_INDEX|Nifty Cement"
+  - "NSE_INDEX|Nifty Chemicals"
+  - "NSE_INDEX|NIFTY CONSR DURBL"
+  - "NSE_INDEX|Nifty Ind Defence"
+  - "NSE_INDEX|Nifty Trans Logis"

@@ -5,7 +5,7 @@
     python -m falcon.data live [KEY ...]           live feed and option chains until 15:46
 
 Without instrument keys, `history` and `live` use the stocks and futures that the
-universe engine has stored.
+universe engine has stored, and the context indices in config/data.yaml.
 """
 
 from __future__ import annotations
@@ -74,13 +74,16 @@ class App:
             )
 
     def default_keys(self) -> list[str]:
-        """Every stock, with its two nearest futures."""
+        """Every stock, with its two nearest futures, and the indices used as context."""
         stocks = self.stocks()
+        if not stocks:
+            return []
         futures: dict[str, list[str]] = {}
         for row in self.contracts():
             if row.kind == "FUT" and row.symbol in stocks:
                 futures.setdefault(row.symbol, []).append(row.instrument_key)
-        return [*stocks.values(), *(k for keys in futures.values() for k in keys[:2])]
+        contracts = (k for keys in futures.values() for k in keys[:2])
+        return [*self.config.context_indices, *stocks.values(), *contracts]
 
     def refresh_chains(self) -> int:
         """The nearest expiry of every stock. One failure does not stop the others."""

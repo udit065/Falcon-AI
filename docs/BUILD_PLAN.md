@@ -93,7 +93,7 @@ H, I and J can run in parallel. L can start on `FakeMarket` beside them. K comes
 | **R. Dashboard and Telegram** | 25 | `dashboard`, `telegram` | G for a first version, then L and N |
 | **S. Learning** | 24 | `learning` | N, and enough closed paper trades |
 
-`INSTITUTIONAL` belongs to O. `EVENTS_NEWS` is shared by P and Q, so the decision engine combines several `Evidence` items for one component by taking the weakest agreement, never the sum.
+`INSTITUTIONAL` belongs to O. `EVENTS_NEWS` is shared by P and Q, so the decision engine combines several `Evidence` items for one component by taking the weakest agreement, never the sum. `REGIME` works the same way: `regime` and `sector` each give one.
 
 ## What only the owner can provide
 
