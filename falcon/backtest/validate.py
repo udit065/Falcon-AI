@@ -273,7 +273,7 @@ def _ended_before(setup: Setup, day: date) -> bool:
 
 
 def _against(
-    walked: _Walked, luck: MonteCarlo | None, holdout: Metrics,
+    strategy: Strategy, walked: _Walked, luck: MonteCarlo | None, holdout: Metrics,
     stressed: Metrics, missing: Sequence[str], setups: Sequence[Setup], cfg: BacktestConfig,
 ) -> list[str]:  # fmt: skip
     v, why = cfg.validation, []
@@ -291,8 +291,8 @@ def _against(
             f"Too few trading days: walk-forward needs more than {v.train_days + v.gap_days} "
             "before the holdout."
         )
-    if missing:
-        why.append(f"Never had data: {', '.join(missing)}.")
+    if strategy.adds and strategy.adds.value in missing:
+        why.append(f"{strategy.adds.value} never had data, so this is only the base strategy.")
     if count < v.min_test_trades:
         why.append(f"Only {count} out-of-sample trades; {v.min_test_trades} needed.")
     if luck is None or luck.expectancy_r.low <= 0:
@@ -343,7 +343,7 @@ def validate(
                     trades=m.trades, expectancy_r=m.expectancy_r, net=m.net,
                 )
             )  # fmt: skip
-        against = _against(walked, luck, holdout, stressed, missing, setups, cfg)
+        against = _against(strategy, walked, luck, holdout, stressed, missing, setups, cfg)
         reports.append(
             StrategyReport(
                 name=strategy.name, weight=strategy.weight, missing=missing, folds=walked.folds,

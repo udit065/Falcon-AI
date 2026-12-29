@@ -22,10 +22,10 @@ from pydantic import AwareDatetime
 
 from falcon.backtest.config import BacktestConfig, ExitRule
 from falcon.backtest.market import REBUILT
-from falcon.contracts import Contract, DataStatus, MarketData, Quote, Timeframe
+from falcon.contracts import Candle, Contract, DataStatus, MarketData, Quote, Timeframe
 from falcon.contracts.models import Model
 from falcon.core.clock import IST, SESSION_OPEN
-from falcon.data.sessions import FIVE_MINUTES, at, known_at, last_trade_time
+from falcon.data.sessions import FIVE_MINUTES, at, last_trade_time
 
 
 class Why(StrEnum):
@@ -147,25 +147,20 @@ def simulate(
             continue
         bid, half = quote.bid, (quote.ask - quote.bid) / 2
         kinds.add(_kind(quote.provenance.source))
-        low = high = opening = None
-        bars = data.candles(key, Timeframe.M5, now, 1)
-        # Only a bar that began after the last price seen can hold news about the path.
-        if bars and bars[-1].start >= last_at and known_at(key, bars[-1].start, Timeframe.M5) == now:
-            low, high, opening = bars[-1].low, bars[-1].high, bars[-1].open
+        bars = _new_bars(data, key, last_at, now)
         day = now.astimezone(IST).date()
         expiring = (contract.expiry - day).days <= cfg.expiry_exit_days
         for name in list(open_):
             p = open_[name]
             p.marks[day] = bid
-            worst = bid if low is None else min(bid, low - half)
-            if worst <= p.stop:
-                fill = bid if low is None else p.stop - half
-                if opening is not None and opening - half < fill:
-                    fill = opening - half
-                close(name, now, min(fill, p.stop), Why.STOP)
-                continue
-            p.best = max(p.best, bid if high is None else max(bid, high - half))
-            if p.best >= p.target:
+            stopped = p.follow(bars, half)
+            if stopped is None and p.best < p.target:
+                if bid <= p.stop:
+                    stopped = bid
+                p.best = max(p.best, bid)
+            if stopped is not None:
+                close(name, now, stopped, Why.STOP)
+            elif p.best >= p.target:
                 close(name, now, p.target, Why.TARGET)
             elif expiring:
                 close(name, now, bid, Why.EXPIRY)
@@ -175,6 +170,15 @@ def simulate(
     for name in list(open_):
         close(name, last_at, last_bid, Why.DATA_END)
     return {name: done[name] for name in rules}
+
+
+def _new_bars(
+    data: MarketData, key: str, since: datetime, now: datetime
+) -> Sequence[Candle]:
+    """The option's closed bars that began after the last price seen, oldest first."""
+    opening = at(now.astimezone(IST).date(), SESSION_OPEN)
+    count = max(1, (now - max(since, opening)) // FIVE_MINUTES)
+    return [b for b in data.candles(key, Timeframe.M5, now, count) if b.start >= since]
 
 
 class _Position:
@@ -187,3 +191,13 @@ class _Position:
         self.until = bought_at + timedelta(days=rule.holding_days)
         self.best = bid
         self.marks = {bought_at.astimezone(IST).date(): bid}
+
+    def follow(self, bars: Sequence[Candle], half: float) -> float | None:
+        """Walk through the bars. Returns the selling price if the stop was hit."""
+        for bar in bars:
+            if bar.low - half <= self.stop:
+                return min(self.stop, bar.open) - half
+            self.best = max(self.best, bar.high - half)
+            if self.best >= self.target:
+                return None
+        return None
