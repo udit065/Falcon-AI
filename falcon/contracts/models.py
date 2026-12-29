@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from typing import Annotated, Any, Literal, Self
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
@@ -13,6 +13,8 @@ from falcon.contracts.enums import (
     DataStatus,
     Decision,
     OptionType,
+    RiskRule,
+    RiskState,
     Timeframe,
     TrapKind,
     TrapState,
@@ -333,3 +335,170 @@ class TrapReport(Model):
     @property
     def blocked(self) -> bool:
         return bool(self.blockers)
+
+
+class Fill(Model):
+    """One simulated execution. Buying opens a position and selling only ever closes one."""
+
+    id: str
+    side: Literal["OPEN", "CLOSE"]
+    quantity: Annotated[int, Field(gt=0, description="Shares, not lots")]
+    price: Price
+    costs: Annotated[float, Field(ge=0, allow_inf_nan=False)] = 0.0
+    at: AwareDatetime
+
+
+class Position(Model):
+    """One long option from entry to exit, open or closed.
+
+    The quantity comes from the fills, so it cannot disagree with them, and it can
+    never fall below zero.
+    """
+
+    id: str
+    signal_id: str
+    stock: Stock
+    contract: Contract
+    stop_loss: Price
+    fills: tuple[Fill, ...] = Field(min_length=1, description="Oldest first")
+
+    @model_validator(mode="after")
+    def _long_only(self) -> Self:
+        if self.contract.kind == "FUT":
+            raise ValueError("Falcon AI trades options only.")
+        if self.contract.symbol != self.stock.symbol:
+            raise ValueError("The contract is for another stock.")
+        if self.fills[0].side != "OPEN" or any(f.side == "OPEN" for f in self.fills[1:]):
+            raise ValueError("A position has one opening fill, and it comes first.")
+        if any(b.at < a.at for a, b in zip(self.fills, self.fills[1:], strict=False)):
+            raise ValueError("Fills must be in time order.")
+        if len({f.id for f in self.fills}) != len(self.fills):
+            raise ValueError("The same fill is listed twice.")
+        if sum(f.quantity for f in self.fills[1:]) > self.fills[0].quantity:
+            raise ValueError("More was closed than was opened: that would be a short position.")
+        return self
+
+    @property
+    def entry(self) -> Fill:
+        return self.fills[0]
+
+    def quantity_at(self, as_of: datetime) -> int:
+        """Shares held at `as_of`: 0 before the entry and after the last exit."""
+        return sum(
+            f.quantity if f.side == "OPEN" else -f.quantity for f in self.fills if f.at <= as_of
+        )
+
+
+class EquityMark(Model):
+    """What the account was worth at one moment."""
+
+    at: AwareDatetime
+    equity: Finite
+
+
+class Account(Model):
+    """The paper account as the risk rules need it.
+
+    `marks` holds recorded values. It must include at least the highest since
+    `drawdown_reset_at` and the lowest of the current day; more is fine.
+    """
+
+    positions: tuple[Position, ...] = Field(default=(), description="All of them, also closed")
+    marks: tuple[EquityMark, ...] = ()
+    halted: bool = Field(description="The emergency stop is on")
+    halt_reason: str | None = None
+    drawdown_reset_at: AwareDatetime | None = Field(
+        default=None, description="When the owner last accepted a drawdown and went on"
+    )
+
+    @model_validator(mode="after")
+    def _no_duplicates(self) -> Self:
+        if len({p.id for p in self.positions}) != len(self.positions):
+            raise ValueError("The same position is listed twice.")
+        if len({p.signal_id for p in self.positions}) != len(self.positions):
+            raise ValueError("Two positions come from the same signal.")
+        return self
+
+
+class RiskCheck(Model):
+    """The answer of one portfolio rule. `max_lots` is what this rule alone would allow."""
+
+    rule: RiskRule
+    state: RiskState
+    blocks: bool = False
+    detail: str = Field(min_length=1)
+    max_lots: Annotated[int, Field(ge=0)] | None = None
+
+    @model_validator(mode="after")
+    def _check(self) -> Self:
+        if self.blocks and self.state is RiskState.PASS:
+            raise ValueError("A passed check cannot block a trade.")
+        if self.state is RiskState.BREACH and not self.blocks:
+            raise ValueError("A broken limit always blocks.")
+        return self
+
+
+class RiskAssessment(Model):
+    """Module 21 output for one planned trade: whether it may be opened, and how large.
+
+    It is about new trades only. Risk never stops an exit.
+    """
+
+    symbol: str
+    as_of: AwareDatetime
+    lots: Annotated[int, Field(ge=0)]
+    quantity: Annotated[int, Field(ge=0, description="Shares: lots times lot size")]
+    premium: Annotated[float, Field(ge=0, description="Rupees, at the worst allowed entry")]
+    risk: Annotated[float, Field(ge=0, description="Rupees lost if the stop is hit")]
+    checks: tuple[RiskCheck, ...]
+
+    @model_validator(mode="after")
+    def _consistent(self) -> Self:
+        if sorted(c.rule for c in self.checks) != sorted(RiskRule):
+            raise ValueError("A risk assessment needs each rule exactly once.")
+        if self.blockers and self.lots:
+            raise ValueError("A blocked trade has no size.")
+        if not self.blockers and not self.lots:
+            raise ValueError("A trade without a size needs the rule that blocks it.")
+        if any(c.max_lots is not None and self.lots > c.max_lots for c in self.checks):
+            raise ValueError("The size is above what one of the rules allows.")
+        return self
+
+    @property
+    def blockers(self) -> tuple[RiskCheck, ...]:
+        return tuple(c for c in self.checks if c.blocks)
+
+    @property
+    def allowed(self) -> bool:
+        return not self.blockers
+
+
+class ScenarioResult(Model):
+    """What a sudden change would do to all open positions together."""
+
+    name: str
+    pnl: Finite
+    assumed_total_loss: tuple[str, ...] = Field(
+        default=(), description="Positions that could not be priced, counted as fully lost"
+    )
+
+
+class PortfolioRisk(Model):
+    """The whole paper account at one moment. None means UNKNOWN: a price was missing or old."""
+
+    as_of: AwareDatetime
+    capital: Price
+    cash: Finite
+    equity: Finite | None
+    day_pnl: Finite | None
+    day_low_pnl: Finite | None = Field(description="The worst value of today, never above 0")
+    drawdown_pct: Annotated[float, Field(ge=0)] | None
+    open_positions: Annotated[int, Field(ge=0)]
+    premium_deployed: Annotated[float, Field(ge=0)]
+    premium_at_risk: Annotated[float, Field(ge=0, description="Lost if every stop is hit")]
+    by_stock: dict[str, float] = Field(default_factory=dict)
+    by_sector: dict[str, float] = Field(default_factory=dict)
+    correlated: tuple[tuple[str, str], ...] = ()
+    scenarios: tuple[ScenarioResult, ...] = ()
+    halted: bool | None
+    warnings: tuple[str, ...] = ()

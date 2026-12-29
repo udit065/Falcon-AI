@@ -84,6 +84,29 @@ class TrapState(StrEnum):
     UNKNOWN = "UNKNOWN"
 
 
+class RiskRule(StrEnum):
+    """The portfolio checks of Module 21 that a new trade must pass."""
+
+    TRADING_ENABLED = "trading_enabled"
+    DAILY_LOSS = "daily_loss"
+    DRAWDOWN = "drawdown"
+    OPEN_POSITIONS = "open_positions"
+    RISK_REWARD = "risk_reward"
+    RISK_PER_TRADE = "risk_per_trade"
+    OPEN_RISK = "open_risk"
+    PREMIUM_DEPLOYED = "premium_deployed"
+    STOCK_EXPOSURE = "stock_exposure"
+    SECTOR_EXPOSURE = "sector_exposure"
+    CORRELATED_EXPOSURE = "correlated_exposure"
+    STRESS_LOSS = "stress_loss"
+
+
+class RiskState(StrEnum):
+    PASS = "PASS"
+    BREACH = "BREACH"
+    UNKNOWN = "UNKNOWN"
+
+
 INITIAL_WEIGHTS: dict[Component, int] = {
     Component.TREND_STRUCTURE: 15,
     Component.SMC: 10,
