@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from enum import StrEnum
 
 from falcon.contracts import Candle, Contract, MarketData, Timeframe, Universe
@@ -177,7 +177,8 @@ def past_rollovers(
         if not earlier or earlier[0].expiry >= expiry:
             break
         expiry = earlier[0].expiry
-        close = datetime.combine(expiry - timedelta(days=days_left), SESSION_CLOSE, IST)
+        # Late in the evening, because a daily bar is final only after the closing auction.
+        close = datetime.combine(expiry - timedelta(days=days_left), time(23, 0), IST)
         months = futures_of(universe, symbol, close.date())
         bars = []
         for contract in months:
