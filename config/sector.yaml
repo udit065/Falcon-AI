@@ -28,8 +28,11 @@ neutral_below: 0.2              # provisional
 # Which sector a stock belongs to, and the NSE index that measures it. A sector without an index
 # in the Upstox file (29 December 2026) is measured by the average move of its own F&O stocks.
 #
-# The grouping is ours, by main business. It has not been checked against NSE's own lists.
-# It is today's grouping, also when an earlier date is examined.
+# Checked on 29 December 2026 against NSE's industry list and index constituents (niftyindices.com).
+# Where a stock is in several indices, or in none, the choice is ours by main business. Two do
+# not match their NSE industry: COALINDIA (fuels) is with power, PAGEIND (textiles) with consumer
+# durables. The hospitals' index is mostly made of drug makers.
+# This is today's grouping, also when an earlier date is examined.
 sectors:
   private_banks:
     index: "NSE_INDEX|Nifty Pvt Bank"
