@@ -50,9 +50,7 @@ class RegimeEngine:
             self._config = load_config("regime", RegimeConfig)
         return self._config
 
-    def regime(
-        self, as_of: datetime, data: MarketData, universe: Universe
-    ) -> Regime | Problem:
+    def regime(self, as_of: datetime, data: MarketData, universe: Universe) -> Regime | Problem:
         if self._sectors is None:
             self._sectors = load_config("sector", SectorConfig)
         view = view_of(data, universe, as_of, self._sectors)

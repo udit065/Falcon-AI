@@ -98,9 +98,7 @@ def clock_problem(
     else:
         old = (local.date() - series.days[-1]).days > max_closed_days
     if old:
-        return Problem(
-            DataStatus.STALE, f"{series.name}: the newest price is from {_when(series)}"
-        )
+        return Problem(DataStatus.STALE, f"{series.name}: the newest price is from {_when(series)}")
     return None
 
 

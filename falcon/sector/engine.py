@@ -61,9 +61,7 @@ class SectorEngine:
     def _unknown(
         self, stock: Stock, view: MarketView, why: str, status: DataStatus = DataStatus.UNKNOWN
     ) -> Evidence:
-        return Evidence.unknown(
-            Component.REGIME, self.name, stock.symbol, view.as_of, why, status
-        )
+        return Evidence.unknown(Component.REGIME, self.name, stock.symbol, view.as_of, why, status)
 
     def _evaluate(self, stock: Stock, view: MarketView) -> Evidence:
         cfg = self.config

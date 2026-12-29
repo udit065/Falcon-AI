@@ -69,7 +69,7 @@ def breadth(view: MarketView, cfg: RegimeConfig) -> Breadth | Problem:
     listed = len(view.stocks)
     if counted < max(cfg.min_breadth_stocks, cfg.min_breadth_share * listed):
         return Problem(DataStatus.UNKNOWN, f"prices for {counted} of {listed} F&O stocks")
-    return Breadth(above / counted, ups, downs, counted, listed)
+    return Breadth(float(above / counted), int(ups), int(downs), counted, listed)
 
 
 def percentile(history: Sequence[float], value: float) -> float:
@@ -94,9 +94,7 @@ def upcoming(cfg: RegimeConfig, today: date) -> tuple[str, ...] | None:
     following = today + timedelta(days=1)
     while following.weekday() >= 5:
         following += timedelta(days=1)
-    return tuple(
-        f"{e.name} on {e.date:%d %b}" for e in cfg.events if today <= e.date <= following
-    )
+    return tuple(f"{e.name} on {e.date:%d %b}" for e in cfg.events if today <= e.date <= following)
 
 
 def read(view: MarketView, cfg: RegimeConfig) -> Regime | Problem:
@@ -145,7 +143,7 @@ def read(view: MarketView, cfg: RegimeConfig) -> Regime | Problem:
     direction = "SIDEWAYS"
     if abs(score) >= cfg.sideways_below:
         direction = "BULLISH" if score > 0 else "BEARISH"
-    reasons = [_direction_reason(direction, nifty, sectors_cfg.trend_sessions)]
+    reasons = [_direction_reason(direction, score, nifty, sectors_cfg.trend_sessions)]
     if not isinstance(wide, Problem):
         reasons.append(
             f"{wide.above_average:.0%} of {wide.counted} F&O stocks are above their "
@@ -243,9 +241,12 @@ def read(view: MarketView, cfg: RegimeConfig) -> Regime | Problem:
     )  # fmt: skip
 
 
-def _direction_reason(direction: str, nifty: Series, sessions: int) -> str:
+def _direction_reason(direction: str, score: float, nifty: Series, sessions: int) -> str:
     change = (nifty.last / float(nifty.closes[-1 - sessions]) - 1) * 100
-    return f"The market is {direction.lower()}: NIFTY moved {change:+.1f}% in {sessions} sessions."
+    return (
+        f"The market is {direction.lower()} on trend and breadth together (score {score:+.2f}). "
+        f"NIFTY moved {change:+.1f}% in {sessions} sessions."
+    )
 
 
 def _risk(

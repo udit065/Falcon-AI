@@ -82,14 +82,19 @@ def ema(closes: np.ndarray, length: int) -> float:
 
 
 def trend(series: Series, sessions: int) -> float | None:
-    """Half from the order of price, 20 EMA and 50 EMA; half from the size of the recent move."""
+    """Half from the order of price, 20 EMA and 50 EMA; half from the size of the recent move.
+
+    Gaps between the averages are measured in usual daily moves, so that averages lying on top
+    of each other in a flat market do not count as an order.
+    """
     closes = series.closes
     if len(closes) < max(50, sessions) + 1:
         return None
     stack = [series.last, ema(closes, 20), ema(closes, 50)]
-    order = sum((a > b) - (a < b) for a, b in zip(stack, stack[1:], strict=False)) / 2
+    daily = daily_move(closes[-51:])
+    order = sum(_squash(math.log(a / b), daily, 1) for a, b in zip(stack, stack[1:], strict=False))
     move = math.log(closes[-1] / closes[-1 - sessions])
-    return (order + _squash(move, daily_move(closes[-51:]), sessions)) / 2
+    return (order / 2 + _squash(move, daily, sessions)) / 2
 
 
 def find_break(
