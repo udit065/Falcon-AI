@@ -1,0 +1,307 @@
+import asyncio
+import json
+from datetime import date, timedelta
+
+import pytest
+from data_helpers import FUTURE, KEY, day_bars, encode, ist, tick
+
+from falcon.contracts import Timeframe
+from falcon.data import wire
+from falcon.data.config import DataConfig
+from falcon.data.feed import LiveFeed
+from falcon.data.history import History
+from falcon.data.upstox import UpstoxAuthError
+
+MON = date(2026, 12, 28)
+
+
+class FakeClient:
+    def __init__(self, clock, today=()):
+        self.clock = clock
+        self.bars = list(today)
+        self.asked = []
+
+    def feed_url(self):
+        return "wss://feed"
+
+    def today(self, key, timeframe):
+        self.asked.append(key)
+        return [b for b in self.bars if b.start + timedelta(minutes=5) <= self.clock()]
+
+
+def make(box, client=None, keys=(KEY,), **options):
+    client = client or FakeClient(box.clock)
+    history = History(client, box.store, box.config, box.log, box.clock)
+    return LiveFeed(
+        client, box.store, history, box.config, box.log, keys, clock=box.clock, **options
+    )
+
+
+def push(box, feed, moment, price, volume, **options):
+    box.clock.now = moment
+    feed.handle(tick(moment, price, volume, **options))
+
+
+def bars(box):
+    return box.market.candles(KEY, Timeframe.M5, box.clock(), 100)
+
+
+# The message format
+
+
+def test_decoder_agrees_with_googles_library():
+    pytest.importorskip("google.protobuf")
+    from google.protobuf import descriptor_pb2, descriptor_pool, json_format, message_factory
+
+    file = descriptor_pb2.FileDescriptorProto(name="t.proto", package="t", syntax="proto3")
+    kinds = {"double": 1, "int": 3, "text": 9}
+
+    def add(name, schema):
+        message = file.message_type.add(name=name)
+        for number, (field, kind) in schema.items():
+            many = isinstance(kind, list)
+            kind = kind[0] if many else kind
+            f = message.field.add(name=field, number=number, label=3 if many else 1)
+            if isinstance(kind, str):
+                f.type = kinds[kind]
+            else:
+                child = f"{name}_{field}"
+                f.type, f.type_name = 11, f".t.{child}"
+                add(child, kind)
+
+    add("Response", wire.RESPONSE)
+    pool = descriptor_pool.DescriptorPool()
+    pool.Add(file)
+    cls = message_factory.GetMessageClass(pool.FindMessageTypeByName("t.Response"))
+    raw = tick(ist(MON, 10), 101.25, 5000, oi=12.0, minute=(ist(MON, 10), 1, 2, 0.5, 1.5))
+    theirs = json_format.MessageToDict(cls.FromString(raw), preserving_proto_field_name=True)
+    ours = wire.decode(cls.FromString(raw).SerializeToString())
+    assert ours == wire.decode(raw)
+    market = ours["feeds"][0]["value"]["fullFeed"]["marketFF"]
+    expected = theirs["feeds"][0]["value"]["fullFeed"]["marketFF"]
+    assert market["ltpc"]["ltt"] == int(expected["ltpc"]["ltt"])
+    assert market["marketOHLC"]["ohlc"][1]["high"] == expected["marketOHLC"]["ohlc"][1]["high"]
+    assert market["marketLevel"]["bidAskQuote"][0]["bidP"] == 101.2
+
+
+def test_decoder_skips_new_fields_and_refuses_broken_messages(box):
+    raw = tick(ist(MON, 10), 100, 1)
+    extra = encode({"a": 5, "b": {"c": 1.5}}, {90: ("a", "int"), 91: ("b", {1: ("c", "double")})})
+    assert wire.decode(raw + extra) == wire.decode(raw)
+    assert wire.decode(encode({"x": -7}, {1: ("x", "int")}), {1: ("x", "int")}) == {"x": -7}
+    feed = make(box)
+    for broken in (raw[:-3], b"\xff" * 12, "text"):
+        feed.handle(broken)
+    assert box.issues() == {"INVALID": 3}
+
+
+# Bars
+
+
+def test_bars_are_built_from_ticks(box):
+    feed = make(box)
+    push(box, feed, ist(MON, 9, 59, 50), 99, 1000, kind=wire.INITIAL)
+    push(box, feed, ist(MON, 10, 0, 1), 100, 1010)
+    push(box, feed, ist(MON, 10, 2), 104, 1050, minute=(ist(MON, 10, 2), 100, 106, 99.5, 104))
+    push(box, feed, ist(MON, 10, 4, 59), 102, 1100)
+    push(box, feed, ist(MON, 10, 5, 1), 103, 1120)
+    feed.maintain()
+    (got,) = bars(box)
+    assert (got.open, got.high, got.low, got.close) == (100, 106, 99.5, 102)
+    assert got.volume == 100 and got.oi is None  # 1,100 traded so far, less 1,000 before.
+
+
+def test_a_quiet_instrument_still_gets_its_bar(box):
+    feed = make(box)
+    push(box, feed, ist(MON, 9, 59, 50), 99, 1000)
+    push(box, feed, ist(MON, 10, 1), 100, 1010)
+    assert feed._bars.flush(ist(MON, 10, 5, 2)) == []
+    ((key, got),) = feed._bars.flush(ist(MON, 10, 5, 3))
+    assert key == KEY and got.start == ist(MON, 10)
+
+
+def test_a_bar_joined_halfway_is_not_saved(box):
+    feed = make(box)
+    push(box, feed, ist(MON, 10, 2), 100, 1010)
+    push(box, feed, ist(MON, 10, 5, 1), 101, 1020)
+    push(box, feed, ist(MON, 10, 10, 1), 102, 1030)
+    feed.maintain()
+    assert [b.start for b in bars(box)] == [ist(MON, 10, 5)]
+    assert feed._bars.dropped == {KEY}
+
+
+def test_bad_ticks_are_dropped_and_counted(box):
+    feed = make(box)
+    push(box, feed, ist(MON, 9, 59, 50), 99, 1000)
+    push(box, feed, ist(MON, 10, 1), 100, 1010)
+    raw = tick(ist(MON, 10, 1), 100, 1010)
+    feed.handle(raw)  # the same again
+    feed.handle(tick(ist(MON, 10, 0, 30), 500, 1005))  # older than the last one
+    feed.handle(tick(ist(MON, 10, 3), 500, 1020))  # sent two minutes from now
+    feed.handle(tick(ist(MON, 10, 1, 1), 500, 1020, traded=ist(MON, 11)))
+    feed.handle(tick(ist(MON, 10, 1, 2), 0, 1020))
+    push(box, feed, ist(MON, 10, 5, 1), 100, 1020)
+    feed.maintain()
+    assert bars(box)[-1].high == 100
+    issues = box.issues()
+    assert (issues["DUPLICATE"], issues["OUT_OF_ORDER"]) == (1, 1)
+    assert (issues["FUTURE_TIME"], issues["INVALID"]) == (2, 1)
+
+
+def test_auction_trades_do_not_make_a_stock_bar(box):
+    feed = make(box, keys=(KEY, FUTURE))
+    for key, oi in ((KEY, None), (FUTURE, 5e6)):
+        push(box, feed, ist(MON, 15, 29, 50), 100, 1000, key=key, oi=oi)
+        push(box, feed, ist(MON, 15, 41), 101, 9000, key=key, oi=oi)
+    ready = feed._bars.flush(ist(MON, 15, 46))
+    assert [(k, c.start.minute, c.oi) for k, c in ready] == [(FUTURE, 40, 5e6)]
+
+
+def test_quotes_are_stored_once_a_minute(box):
+    feed = make(box)
+    for second in range(0, 120, 10):
+        push(box, feed, ist(MON, 10) + timedelta(seconds=second), 100 + second, 1000 + second)
+        feed.maintain()
+    with box.store.sessions() as session:
+        from falcon.core.db import QuoteRow
+
+        assert session.query(QuoteRow).count() == 2
+    quote = box.market.quote(KEY, box.clock())
+    assert (quote.ltp, quote.vwap) == (160, 160) and quote.bid == pytest.approx(159.95)
+    assert feed.latest(KEY).ltp == 210
+
+
+# The connection
+
+
+class Socket:
+    """Plays a script: (time, message), or an exception to raise."""
+
+    def __init__(self, clock, script, stop=None):
+        self.clock, self.script, self.stop = clock, list(script), stop
+        self.sent = []
+
+    async def send(self, data):
+        self.sent.append(data)
+
+    async def recv(self):
+        if not self.script:
+            if self.stop:
+                self.stop.set()
+            await asyncio.sleep(30)
+        item = self.script.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        self.clock.now = item[0]
+        await asyncio.sleep(0)
+        return item[1]
+
+    async def close(self):
+        pass
+
+
+def test_reconnects_and_fills_the_gap(box):
+    """The connection drops at 10:07 and is back at 10:21."""
+    client = FakeClient(box.clock, day_bars(MON))
+    box.clock.now = ist(MON, 9, 59)
+    first = [
+        (ist(MON, 9, 59, 50), 1000), (ist(MON, 10, 0, 1), 1010), (ist(MON, 10, 5, 1), 1020),
+        (ist(MON, 10, 7), 1030),
+    ]  # fmt: skip
+    second = [(ist(MON, 10, 21), 2000), (ist(MON, 10, 25, 1), 2010), (ist(MON, 10, 30, 1), 2020)]
+
+    def script(items):
+        return [(t, tick(t, 100, v)) for t, v in items]
+
+    async def go():
+        stop = asyncio.Event()
+        plan = [
+            Socket(box.clock, [*script(first), ConnectionError("lost")]),
+            OSError("no route"),
+            Socket(box.clock, script(second), stop),
+        ]
+        sockets = [p for p in plan if isinstance(p, Socket)]
+
+        async def connect(url):
+            item = plan.pop(0)
+            if isinstance(item, Exception):
+                raise item
+            return item
+
+        async def no_wait(seconds):
+            waits.append(seconds)
+
+        waits = []
+        feed = make(box, client, connect=connect, sleep=no_wait)
+        await asyncio.wait_for(feed.run(stop), 20)
+        assert feed.connections == 2 and len(waits) == 2
+        frame = json.loads(sockets[1].sent[0])
+        assert isinstance(sockets[1].sent[0], bytes)
+        assert (frame["method"], frame["data"]["instrumentKeys"]) == ("sub", [KEY])
+        return feed
+
+    feed = asyncio.run(go())
+    while feed.fill_one_hole():
+        pass
+    starts = {b.start for b in bars(box)}
+    expected = {ist(MON, 9, 15) + timedelta(minutes=5 * i) for i in range(15)}
+    assert starts == expected  # 09:15 to 10:25, with nothing missing.
+    assert box.issues()["DISCONNECT"] == 2
+
+
+def test_a_silent_connection_is_replaced(box):
+    box.clock.now = ist(MON, 11)
+
+    async def go():
+        stop = asyncio.Event()
+
+        class Silent(Socket):
+            async def recv(self):
+                box.clock.now += timedelta(seconds=30)
+                raise TimeoutError
+
+        sockets = [Silent(box.clock, []), Socket(box.clock, [], stop)]
+
+        async def connect(url):
+            return sockets.pop(0)
+
+        feed = make(box, connect=connect, sleep=lambda s: asyncio.sleep(0))
+        await asyncio.wait_for(feed.run(stop), 20)
+        return feed
+
+    assert asyncio.run(go()).connections == 2
+
+
+def test_a_rejected_token_stops_the_feed(box):
+    class Refused(FakeClient):
+        def feed_url(self):
+            raise UpstoxAuthError("token")
+
+    async def go():
+        await asyncio.wait_for(make(box, Refused(box.clock)).run(asyncio.Event()), 20)
+
+    with pytest.raises(UpstoxAuthError):
+        asyncio.run(go())
+
+
+def test_a_failed_repair_is_tried_again(box):
+    class Down(FakeClient):
+        def today(self, key, timeframe):
+            self.asked.append(key)
+            raise OSError("down")
+
+    client = Down(box.clock)
+    feed = make(box, client)
+    box.clock.now = ist(MON, 10)
+    feed._mark_holes()
+    assert feed.fill_one_hole() is False  # The running bar has not closed yet.
+    box.clock.now = ist(MON, 10, 6)
+    assert feed.fill_one_hole() is True and feed.fill_one_hole() is False
+    box.clock.now = ist(MON, 10, 12)
+    assert feed.fill_one_hole() is True and len(client.asked) == 2
+
+
+def test_too_many_instruments_are_refused(box):
+    keys = [f"NSE_EQ|{i}" for i in range(DataConfig().feed_max_instruments + 1)]
+    with pytest.raises(ValueError, match="1501"):
+        make(box, keys=keys)

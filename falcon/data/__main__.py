@@ -1,0 +1,202 @@
+"""Market data from the command line. Reads only; there is nothing here that can trade.
+
+    python -m falcon.data check                    one stock from Upstox, to test the token
+    python -m falcon.data history [KEY ...]        load or update candle history
+    python -m falcon.data live [KEY ...]           live feed and option chains until 15:46
+
+Without instrument keys, `history` and `live` use the stocks and futures that the
+universe engine has stored.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import sys
+from datetime import time, timedelta
+
+from sqlalchemy import func, select
+
+from falcon.contracts import Contract, Timeframe
+from falcon.core.clock import IST, now
+from falcon.core.config import load_env
+from falcon.core.db import Contract as ContractRow
+from falcon.core.db import UniverseMember, create_all, make_engine, session_factory
+from falcon.core.safety import assert_paper_only
+from falcon.data.config import load
+from falcon.data.feed import LiveFeed
+from falcon.data.history import History
+from falcon.data.market import DbMarketData
+from falcon.data.quality import Issue, QualityLog
+from falcon.data.sessions import at, market_open
+from falcon.data.store import Store
+from falcon.data.upstox import CHAIN, UpstoxAuthError, UpstoxClient, UpstoxError
+
+CHECK_KEY = "NSE_EQ|INE002A01018"  # Reliance Industries
+STOP_AT = time(15, 46)
+
+
+class App:
+    def __init__(self) -> None:
+        self.config = load()
+        self.engine = make_engine()
+        create_all(self.engine)
+        self.log = QualityLog(session_factory(self.engine))
+        self.store = Store(self.engine, self.config, self.log)
+        self.client = UpstoxClient(self.config, self.log)
+        self.history = History(self.client, self.store, self.config, self.log)
+
+    def close(self) -> None:
+        self.log.flush()
+        self.client.close()
+        self.engine.dispose()
+
+    def stocks(self) -> dict[str, str]:
+        """Symbol to instrument key, from the newest stored universe."""
+        with self.store.sessions() as session:
+            newest = select(func.max(UniverseMember.trade_date)).scalar_subquery()
+            return dict(
+                session.execute(
+                    select(UniverseMember.symbol, UniverseMember.instrument_key).where(
+                        UniverseMember.trade_date == newest, UniverseMember.eligible
+                    )
+                ).all()
+            )
+
+    def contracts(self) -> list[ContractRow]:
+        with self.store.sessions() as session:
+            return list(
+                session.scalars(
+                    select(ContractRow)
+                    .where(ContractRow.expiry >= now().date())
+                    .order_by(ContractRow.expiry)
+                )
+            )
+
+    def default_keys(self) -> list[str]:
+        """Every stock, with its two nearest futures."""
+        stocks = self.stocks()
+        futures: dict[str, list[str]] = {}
+        for row in self.contracts():
+            if row.kind == "FUT" and row.symbol in stocks:
+                futures.setdefault(row.symbol, []).append(row.instrument_key)
+        return [*stocks.values(), *(k for keys in futures.values() for k in keys[:2])]
+
+    def refresh_chains(self) -> int:
+        """The nearest expiry of every stock. One failure does not stop the others."""
+        stocks = self.stocks()
+        nearest: dict[str, dict[str, Contract]] = {}
+        for row in self.contracts():
+            if row.kind == "FUT" or row.symbol not in stocks:
+                continue
+            found = nearest.setdefault(row.symbol, {})
+            if found and next(iter(found.values())).expiry != row.expiry:
+                continue
+            found[row.instrument_key] = Contract(
+                instrument_key=row.instrument_key, symbol=row.symbol, kind=row.kind,
+                expiry=row.expiry, strike=row.strike, lot_size=row.lot_size,
+                tick_size=row.tick_size, trading_symbol=row.trading_symbol,
+            )  # fmt: skip
+        saved = 0
+        for symbol, contracts in nearest.items():
+            expiry = next(iter(contracts.values())).expiry
+            try:
+                chain = self.client.chain(symbol, stocks[symbol], expiry, contracts)
+            except UpstoxAuthError:
+                raise
+            except UpstoxError:
+                continue
+            if chain is None:
+                self.log.add(Issue.INVALID, CHAIN, f"{symbol} {expiry}", why="empty")
+            else:
+                saved += self.store.save_chain(chain).new
+        return saved
+
+
+def check(app: App) -> int:
+    today = now().date()
+    good = True
+    for timeframe, days in ((Timeframe.D1, 30), (Timeframe.M5, 7)):
+        bars = app.client.history(
+            CHECK_KEY, timeframe, today - timedelta(days=days), today - timedelta(days=1)
+        )
+        saved = app.store.save_candles(CHECK_KEY, bars, "upstox-history")
+        good = good and bool(bars) and not saved.rejected
+        print(f"{timeframe} history: {len(bars)} bars, {saved.rejected} rejected")
+        if bars:
+            print(f"  newest: {bars[-1].start:%d %b %Y %H:%M}, close {bars[-1].close}")
+    quote = app.client.quotes([CHECK_KEY]).get(CHECK_KEY)
+    good = good and quote is not None
+    print(f"quote: {quote.ltp if quote else 'none'}")
+    hours = DbMarketData(app.engine, app.config).candles(CHECK_KEY, Timeframe.H1, now(), 7)
+    good = good and len(hours) == 7
+    print(f"1-hour bars built from 5-minute bars: {len(hours)} of 7")
+    app.client.feed_url()
+    print("live feed: allowed")
+    print("All good." if good else "Something is missing; see the lines above.")
+    return 0 if good else 1
+
+
+async def live(app: App, keys: list[str]) -> None:
+    stop = asyncio.Event()
+    feed = LiveFeed(app.client, app.store, app.history, app.config, app.log, keys)
+
+    async def chains() -> None:
+        while not stop.is_set():
+            if market_open(now()):
+                count = await asyncio.to_thread(app.refresh_chains)
+                print(f"{now():%H:%M} option chains saved: {count}")
+            try:
+                await asyncio.wait_for(stop.wait(), app.config.chain_refresh_seconds)
+            except TimeoutError:
+                pass
+
+    async def closing_time() -> None:
+        end = at(now().astimezone(IST).date(), STOP_AT)
+        while not stop.is_set() and now() < end:
+            try:
+                await asyncio.wait_for(stop.wait(), 5)
+            except TimeoutError:
+                pass
+        stop.set()
+
+    try:
+        async with asyncio.TaskGroup() as group:
+            for job in (feed.run(stop), chains(), closing_time()):
+                group.create_task(job)
+    except* UpstoxAuthError as group_error:
+        raise group_error.exceptions[0] from None
+
+
+def main(arguments: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m falcon.data")
+    parser.add_argument("command", choices=("check", "history", "live"))
+    parser.add_argument("keys", nargs="*", metavar="KEY", help="such as NSE_EQ|INE002A01018")
+    options = parser.parse_args(arguments)
+    load_env()
+    assert_paper_only()
+    app = App()
+    try:
+        if options.command == "check":
+            return check(app)
+        keys = options.keys or app.default_keys()
+        if not keys:
+            print("No instruments: give a key, or run the universe engine first.", file=sys.stderr)
+            return 2
+        if options.command == "live":
+            asyncio.run(live(app, keys))
+            return 0
+        failed = app.history.update_all(keys, print)
+        print(f"{len(keys) - len(failed)} of {len(keys)} instruments up to date.")
+        return 1 if failed else 0
+    except UpstoxError as error:
+        print(error, file=sys.stderr)
+        return 2
+    except KeyboardInterrupt:
+        return 130
+    finally:
+        app.close()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

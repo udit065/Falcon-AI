@@ -1,0 +1,15 @@
+# Market data engine settings (falcon/data/config.py). Secrets do not belong here.
+
+# Upstox allows 50 a second, 500 a minute and 2,000 in 30 minutes. Kept a little below.
+requests_per_second: 40
+requests_per_minute: 450
+requests_per_30_minutes: 1900
+
+# How old data may be, in market time, before it is marked STALE.
+quote_max_age_seconds: 120 # provisional
+chain_max_age_seconds: 900 # provisional
+chain_refresh_seconds: 600 # provisional
+
+# How much history to load the first time.
+five_minute_history_days: 180
+daily_history_days: 1100
