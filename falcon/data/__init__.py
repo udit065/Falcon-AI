@@ -1,1 +1,1 @@
-"""Not built yet. See docs/BUILD_PLAN.md for the piece that owns this package."""
+"""Market data engine (module 2): Upstox client, storage, live feed and quality checks."""

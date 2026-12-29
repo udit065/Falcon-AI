@@ -102,6 +102,23 @@ class CandleRow(Provenanced, Base):
     oi: Mapped[float | None]
 
 
+class QuoteRow(Provenanced, Base):
+    """Price, best bid and ask at one moment. Written about once a minute per instrument."""
+
+    __tablename__ = "quote_snapshot"
+    instrument_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    # The same column as Provenanced.data_ts, here also part of the key.
+    data_ts: Mapped[datetime] = mapped_column(primary_key=True)
+    ltp: Mapped[float]
+    bid: Mapped[float | None]
+    ask: Mapped[float | None]
+    bid_qty: Mapped[int | None]
+    ask_qty: Mapped[int | None]
+    volume: Mapped[float | None]
+    oi: Mapped[float | None]
+    vwap: Mapped[float | None]
+
+
 class ChainSnapshot(Provenanced, Base):
     __tablename__ = "chain_snapshot"
     id: Mapped[int] = mapped_column(primary_key=True)
