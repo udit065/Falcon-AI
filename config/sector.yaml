@@ -1,0 +1,106 @@
+# Module 15, sector rotation and relative strength. The requirement document gives no numbers:
+# everything marked provisional is a starting value that has not been tested on real data.
+
+benchmark: "NSE_INDEX|Nifty 50"
+
+long_sessions: 60               # provisional: the window that says strong or weak
+short_sessions: 10              # provisional: the window that says gaining or losing
+rotation_sessions: 5            # provisional: the phase now is compared with the one this long ago
+trend_sessions: 20              # provisional
+breakout_sessions: 20           # provisional: a breakout is the highest close of this many sessions
+breakout_fresh_sessions: 3      # provisional
+breakout_buffer: 0.25           # provisional: how far past the level, in usual daily moves
+min_overlap: 0.9                # provisional: share of sessions that both series must have
+max_daily_move_pct: 25          # provisional: a larger move in a stock is probably an unadjusted split
+grace_minutes: 10               # provisional: how late the newest 15-minute bar may be
+max_lag_minutes: 30             # provisional: how far a series may end before the benchmark
+max_closed_days: 5              # provisional: the longest usual market closure
+min_peers: 3                    # provisional: stocks needed for a basket or a ranking
+min_basket_share: 0.7           # provisional: share of a basket's stocks that must have data
+leader_share: 0.25              # provisional: top and bottom quarter of a sector
+weights:                        # provisional
+  sector_trend: 0.30
+  sector_relative: 0.25
+  stock_relative: 0.30
+  breakout: 0.15
+neutral_below: 0.2              # provisional
+
+# Which sector a stock belongs to, and the NSE index that measures it. A sector without an index
+# in the Upstox file (29 December 2026) is measured by the average move of its own F&O stocks.
+#
+# The grouping is ours, by main business. It has not been checked against NSE's own lists.
+# It is today's grouping, also when an earlier date is examined.
+sectors:
+  private_banks:
+    index: "NSE_INDEX|Nifty Pvt Bank"
+    stocks: [AUBANK, AXISBANK, BANDHANBNK, CUB, FEDERALBNK, HDFCBANK, ICICIBANK, IDFCFIRSTB,
+             INDUSINDBK, KARURVYSYA, KOTAKBANK, RBLBANK, UJJIVANSFB, YESBANK]
+  psu_banks:
+    index: "NSE_INDEX|Nifty PSU Bank"
+    stocks: [BANKBARODA, BANKINDIA, CANBK, INDIANB, MAHABANK, PNB, SBIN, UNIONBANK]
+  financial_services:
+    index: "NSE_INDEX|Nifty FinSerExBnk"
+    stocks: [ABCAPITAL, BAJAJFINSV, BAJFINANCE, CHOLAFIN, HDFCLIFE, ICICIGI, ICICILIFE, IRFC,
+             JIOFIN, LICHSGFIN, LICI, LTF, MANAPPURAM, MFSL, MUTHOOTFIN, PAYTM, PFC, PNBHOUSING,
+             POLICYBZR, RECLTD, SBICARD, SBILIFE, SHRIRAMFIN]
+  capital_markets:
+    index: "NSE_INDEX|Nifty Capital Mkt"
+    stocks: [360ONE, ANANDRATHI, ANGELONE, BSE, CAMS, CDSL, HDFCAMC, KFINTECH, MCX, MOTILALOFS,
+             NAM-INDIA]
+  it:
+    index: "NSE_INDEX|Nifty IT"
+    stocks: [COFORGE, HCLTECH, INFY, KPITTECH, LTM, MPHASIS, OFSS, PERSISTENT, SAGILITY,
+             TATAELXSI, TCS, TECHM, WIPRO]
+  auto:
+    index: "NSE_INDEX|Nifty Auto"
+    stocks: [ASHOKLEY, ATHERENERG, BAJAJ-AUTO, BHARATFORG, BOSCHLTD, EICHERMOT, FORCEMOT,
+             HEROMOTOCO, HYUNDAI, M&M, MARUTI, MOTHERSON, SONACOMS, TIINDIA, TMPV, TVSMOTOR,
+             UNOMINDA]
+  pharma:
+    index: "NSE_INDEX|Nifty Pharma"
+    stocks: [ACUTAAS, ALKEM, AUROPHARMA, BIOCON, CIPLA, DIVISLAB, DRREDDY, GLENMARK, LAURUSLABS,
+             LUPIN, MANKIND, SUNPHARMA, TORNTPHARM, ZYDUSLIFE]
+  hospitals:
+    index: "NSE_INDEX|NIFTY HEALTHCARE"
+    stocks: [APOLLOHOSP, FORTIS, MAXHEALTH]
+  fmcg:
+    index: "NSE_INDEX|Nifty FMCG"
+    stocks: [BRITANNIA, COLPAL, DABUR, GODFRYPHLP, GODREJCP, HINDUNILVR, ITC, MARICO, NESTLEIND,
+             PATANJALI, RADICO, TATACONSUM, UNITDSPR, VBL]
+  metals:
+    index: "NSE_INDEX|Nifty Metal"
+    stocks: [ADANIENT, APLAPOLLO, HINDALCO, HINDZINC, JINDALSTEL, JSWSTEEL, NATIONALUM, NMDC,
+             SAIL, TATASTEEL, VEDL]
+  oil_gas:
+    index: "NSE_INDEX|NIFTY OIL AND GAS"
+    stocks: [BPCL, GAIL, HINDPETRO, IOC, OIL, ONGC, PETRONET, RELIANCE]
+  realty:
+    index: "NSE_INDEX|Nifty Realty"
+    stocks: [DLF, GODREJPROP, LODHA, OBEROIRLTY, PHOENIXLTD, PRESTIGE]
+  cement:
+    index: "NSE_INDEX|Nifty Cement"
+    stocks: [AMBUJACEM, GRASIM, SHREECEM, ULTRACEMCO]
+  chemicals:
+    index: "NSE_INDEX|Nifty Chemicals"
+    stocks: [COROMANDEL, NAVINFLUOR, PIDILITIND, PIIND, SOLARINDS, SRF, UPL]
+  consumer_durables:
+    index: "NSE_INDEX|NIFTY CONSR DURBL"
+    stocks: [AMBER, ASIANPAINT, BLUESTARCO, CROMPTON, DIXON, HAVELLS, KALYANKJIL, PAGEIND, PGEL,
+             TITAN, VOLTAS]
+  defence:
+    index: "NSE_INDEX|Nifty Ind Defence"
+    stocks: [BDL, BEL, COCHINSHIP, DATAPATTNS, HAL, MAZDOCK]
+  transport:
+    index: "NSE_INDEX|Nifty Trans Logis"
+    stocks: [ADANIPORTS, CONCOR, DELHIVERY, GMRAIRPORT, INDIGO]
+  power:
+    stocks: [ADANIENSOL, ADANIGREEN, ADANIPOWER, COALINDIA, JSWENERGY, NHPC, NTPC, POWERGRID,
+             TATAPOWER]
+  capital_goods:
+    stocks: [ABB, APARINDS, ASTRAL, BHEL, CGPOWER, CUMMINSIND, ENRIN, GVT&D, INOXWIND, KAYNES,
+             KEI, LT, NBCC, POLYCAB, POWERINDIA, PREMIERENE, RVNL, SIEMENS, SUPREMEIND, SUZLON,
+             SYRMA, WAAREEENER]
+  consumer_services:
+    stocks: [DMART, ETERNAL, INDHOTEL, JUBLFOOD, NAUKRI, NYKAA, SWIGGY, TRENT, VMM]
+  telecom:
+    stocks: [BHARTIARTL, IDEA, INDUSTOWER]
