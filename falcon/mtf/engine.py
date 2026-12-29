@@ -176,6 +176,10 @@ class MultiTimeframeEngine:
             f"{b} ({PURPOSE[b]}) is {trends[b].bias.lower()}"
             for a, b in conflicts
         ]
+        warnings += [
+            f"{tf} structure is unknown: too few confirmed swings"
+            for tf, trend in trends.items() if trend.parts["structure"] is None
+        ]  # fmt: skip
         reasons = [
             f"{tf} {PURPOSE[tf]}: {t.bias.lower()}"
             + ("" if t.adx is not None and t.adx >= s.weak_adx else ", weak trend")
