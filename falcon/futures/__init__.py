@@ -1,1 +1,7 @@
-"""Not built yet. See docs/BUILD_PLAN.md for the piece that owns this package."""
+"""Module 6: stock futures, read for positioning. Data only: futures are never traded."""
+
+from falcon.futures.engine import FuturesEngine
+
+ENGINE = FuturesEngine()
+
+__all__ = ["ENGINE", "FuturesEngine"]
