@@ -1,0 +1,9 @@
+# Module 1. The requirement document gives none of these numbers. They guard data quality
+# and never choose a trade.
+url: https://assets.upstox.com/market-quote/instruments/exchange/NSE.json.gz
+timeout_seconds: 60
+attempts: 3
+min_stocks: 100              # provisional: a file with fewer F&O stocks is treated as broken
+max_drop_pct: 10             # provisional: refuse a file that loses more stocks than this at once
+max_age_days: 7              # provisional: with no newer list than this, the universe is unknown
+liquidity_days: 20           # provisional: trading days in the median daily turnover
