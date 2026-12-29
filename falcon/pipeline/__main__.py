@@ -25,12 +25,14 @@ from falcon.core.registry import engines
 from falcon.core.safety import assert_paper_only
 from falcon.data.config import load as load_data_config
 from falcon.data.market import DbMarketData
+from falcon.decision import DecisionEngine
 from falcon.pipeline import workers
 from falcon.pipeline.config import load
 from falcon.pipeline.demo import DemoMarket
 from falcon.pipeline.scan import Row, Scanner, ScanResult, scan_time
 from falcon.pipeline.store import ScanStore
 from falcon.strikes import SELECTOR
+from falcon.traps import DETECTOR
 from falcon.universe import StoredUniverse
 
 
@@ -48,8 +50,12 @@ def table(rows: Sequence[Row]) -> str:
         r, signal = row.rating, row.signal
         side = f"{r.direction or '-'}"
         why = signal.reasons[0]
-        if row.pick and row.pick.leg and signal.decision is Decision.WATCH:
-            why = f"Watch {row.pick.leg.contract.trading_symbol}"
+        if signal.plan and signal.decision is not Decision.NO_TRADE:
+            p = signal.plan
+            why = (
+                f"{p.contract.trading_symbol}: entry {p.entry_low:.2f}-{p.entry_high:.2f}, "
+                f"stop {p.stop_loss:.2f}, targets {p.target1:.2f}/{p.target2:.2f}/{p.target3:.2f}"
+            )
         lines.append(
             f"{i:>3}  {signal.symbol:<12} {signal.decision:<9} {side:<5} {r.score:>5.1f} "
             f"{r.score - r.lead:>5.1f} {r.coverage:>4.0f}%  {why}"
@@ -61,9 +67,11 @@ def report(result: ScanResult, top: int) -> str:
     rows = result.ranked()
     shown = rows if top == 0 else rows[:top]
     counts = Counter(row.signal.decision for row in rows)
+    buys = counts[Decision.BUY_CE] + counts[Decision.BUY_PE]
     sides = Counter(r.rating.direction for r in rows if r.signal.decision is Decision.WATCH)
     out = [
         f"Scan of {result.as_of.astimezone(IST):%d %b %Y %H:%M} IST: {len(rows)} stocks, "
+        f"{buys} BUY, "
         f"{counts[Decision.WATCH]} WATCH ({sides[OptionType.CE]} CE, {sides[OptionType.PE]} PE), "
         f"{counts[Decision.NO_TRADE]} NO TRADE.",
         table(shown),
@@ -128,7 +136,8 @@ def main(arguments: list[str] | None = None) -> int:
                 return 2
             stocks = [s for s in stocks if s.symbol in options.symbols]
         config = load()
-        scanner = Scanner(data, universe, engines(), SELECTOR, ScanStore(engine), config)
+        decider = DecisionEngine(SELECTOR, DETECTOR)
+        scanner = Scanner(data, universe, engines(), decider, ScanStore(engine), config)
         size = 1 if options.demo else workers.count(config.workers, len(stocks))
         if size == 1:
             result = scanner.run(as_of, stocks, _progress)

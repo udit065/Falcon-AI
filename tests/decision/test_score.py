@@ -11,7 +11,7 @@ from falcon.contracts import (
     Provenance,
 )
 from falcon.core.clock import IST
-from falcon.pipeline.score import rate
+from falcon.decision.score import rate
 
 AT = datetime(2026, 12, 28, 11, 0, tzinfo=IST)
 

@@ -33,6 +33,9 @@ class DataConfig(BaseModel):
     # Two sources that differ by more than this (percent) are logged as a conflict.
     conflict_pct: Positive = 0.25
 
+    # Indices stored for context only, never traded. Read by the sector and regime engines.
+    context_indices: tuple[Annotated[str, Field(pattern=r"^NSE_INDEX\|")], ...] = ()
+
     feed_max_instruments: Annotated[int, Field(gt=0, le=1500)] = 1500
     # Silence this long while the market is open means the connection is dead.
     feed_idle_seconds: Positive = 20

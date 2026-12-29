@@ -1,0 +1,27 @@
+# Module 20, the final decision. The component weights come from the requirement document and
+# are in falcon/contracts/enums.py. The document gives none of the numbers below.
+
+# The score a BUY needs. While it is empty, WATCH is the most the engine says. Fill it in only
+# with a value that backtests and walk-forward tests support, and with the owner's approval.
+min_buy_score: null
+
+watch_min_score: 25          # provisional: out of 100, for the stronger direction
+watch_min_lead: 10           # provisional: points by which it must beat the other direction
+watch_min_coverage: 50       # provisional: weight, out of 100, that had valid data
+buy_min_lead: 20             # provisional
+buy_min_coverage: 70         # provisional
+exit_min_lead: 10            # provisional: the other direction ahead by this much means EXIT
+
+entry_from: "09:30"          # provisional: no BUY in the first minutes, when spreads are wide
+entry_until: "15:00"         # provisional: no BUY this late, IST
+signal_valid_minutes: 15     # provisional
+
+plan:
+  range_days: 14             # usual textbook length for an average daily range
+  stop_ranges: 1.0           # provisional: usual daily ranges against us before the stop
+  target_ranges: [1, 2, 3]   # provisional: usual daily ranges our way for targets 1, 2 and 3
+  holding_days: 3            # provisional: same as config/strikes.yaml
+  max_loss_pct: 35           # provisional: the stop is never further than this below the entry
+  min_stop_spreads: 2        # provisional: a stop nearer than this many spreads is noise
+  max_chase_pct: 1.0         # provisional: how far above the ask the entry range goes
+  min_risk_reward: 1.5       # provisional: at target 2, from the worst price in the entry range
