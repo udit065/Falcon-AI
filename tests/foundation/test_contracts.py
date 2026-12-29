@@ -10,9 +10,14 @@ from falcon.contracts import (
     DataStatus,
     Decision,
     Evidence,
+    OptionType,
     Provenance,
     Signal,
     TradePlan,
+    TrapFinding,
+    TrapKind,
+    TrapReport,
+    TrapState,
 )
 from falcon.testing import FakeMarket
 
@@ -93,3 +98,27 @@ def test_evidence_cannot_use_later_data():
             status=DataStatus.VALID, bias=Bias.BULLISH, strength=0.5, reasons=("r",),
             provenance=(later,),
         )  # fmt: skip
+
+
+def trap_report(findings):
+    return TrapReport(
+        symbol="TESTCO", option_type=OptionType.CE, as_of=NOW, findings=tuple(findings)
+    )
+
+
+def test_a_trap_report_lists_every_check_once():
+    clear = [TrapFinding(kind=k, state=TrapState.CLEAR, detail="fine") for k in TrapKind]
+    assert len(clear) == 14 and not trap_report(clear).blocked
+    trap = TrapFinding(
+        kind=clear[0].kind, state=TrapState.TRAP, blocks=True, detail="gave it back"
+    )
+    report = trap_report([trap, *clear[1:]])
+    assert report.blocked and report.blockers == report.of(TrapState.TRAP) == (trap,)
+    for wrong in (clear[1:], [*clear, clear[0]]):
+        with pytest.raises(ValidationError, match="exactly once"):
+            trap_report(wrong)
+
+
+def test_a_clear_check_cannot_block():
+    with pytest.raises(ValidationError, match="cannot block"):
+        TrapFinding(kind=TrapKind.IV_SPIKE, state=TrapState.CLEAR, blocks=True, detail="x")
