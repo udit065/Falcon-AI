@@ -203,7 +203,7 @@ class Scanner:
         if not against:
             assert pick is not None and pick.leg is not None
             reasons = [
-                f"{side} {rating.score:.1f} against {rating.lead:.1f} less on the other side, "
+                f"{side} evidence {rating.score:.1f}, opposite {rating.score - rating.lead:.1f}, "
                 f"with {rating.coverage:.0f} of 100 points covered.",
                 f"Contract to watch: {pick.leg.contract.trading_symbol}.",
                 *pick.reasons,

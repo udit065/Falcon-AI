@@ -1,0 +1,138 @@
+"""The scanner from the command line. It ranks stocks; there is nothing here that can trade.
+
+    python -m falcon.pipeline scan                 every stock in the stored list
+    python -m falcon.pipeline scan RELIANCE TCS    only these
+    python -m falcon.pipeline scan --demo          made-up stocks, no token or data needed
+
+It reads what `falcon.universe refresh` and `falcon.data` have stored. Scanning again within
+the same five minutes replaces that scan.
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import sys
+from collections import Counter
+from collections.abc import Sequence
+from datetime import datetime
+
+from falcon.contracts import Decision, OptionType
+from falcon.core.clock import IST, now
+from falcon.core.config import load_env
+from falcon.core.db import create_all, make_engine
+from falcon.core.registry import engines
+from falcon.core.safety import assert_paper_only
+from falcon.data.config import load as load_data_config
+from falcon.data.market import DbMarketData
+from falcon.pipeline.config import load
+from falcon.pipeline.demo import DemoMarket
+from falcon.pipeline.scan import Row, Scanner, ScanResult, scan_time
+from falcon.pipeline.store import ScanStore
+from falcon.strikes import SELECTOR
+from falcon.universe import StoredUniverse
+
+
+def _moment(text: str) -> datetime:
+    value = datetime.fromisoformat(text)
+    return value if value.tzinfo else value.replace(tzinfo=IST)
+
+
+def table(rows: Sequence[Row]) -> str:
+    lines = [
+        f"{'#':>3}  {'Stock':<12} {'Result':<9} {'Side':<5} {'Score':>5} {'Other':>5} "
+        f"{'Data':>5}  Why"
+    ]
+    for i, row in enumerate(rows, 1):
+        r, signal = row.rating, row.signal
+        side = f"{r.direction or '-'}"
+        why = signal.reasons[0]
+        if row.pick and row.pick.leg and signal.decision is Decision.WATCH:
+            why = f"Watch {row.pick.leg.contract.trading_symbol}"
+        lines.append(
+            f"{i:>3}  {signal.symbol:<12} {signal.decision:<9} {side:<5} {r.score:>5.1f} "
+            f"{r.score - r.lead:>5.1f} {r.coverage:>4.0f}%  {why}"
+        )
+    return "\n".join(lines)
+
+
+def report(result: ScanResult, top: int) -> str:
+    rows = result.ranked()
+    shown = rows if top == 0 else rows[:top]
+    counts = Counter(row.signal.decision for row in rows)
+    sides = Counter(r.rating.direction for r in rows if r.signal.decision is Decision.WATCH)
+    out = [
+        f"Scan of {result.as_of.astimezone(IST):%d %b %Y %H:%M} IST: {len(rows)} stocks, "
+        f"{counts[Decision.WATCH]} WATCH ({sides[OptionType.CE]} CE, {sides[OptionType.PE]} PE), "
+        f"{counts[Decision.NO_TRADE]} NO TRADE.",
+        table(shown),
+    ]
+    if len(shown) < len(rows):
+        out.append(f"{len(rows) - len(shown)} more; use --top 0 to see all.")
+    out.append(
+        "Score ranks the evidence out of 100. It is not a chance of profit, and WATCH is not a "
+        "buy signal."
+    )
+    for name, count in result.failed_engines.items():
+        out.append(f"PROBLEM: {name} failed on {count} stocks; the log has the reason.")
+    for symbol, why in result.failed_stocks.items():
+        out.append(f"PROBLEM: {symbol} was not scanned ({why}).")
+    return "\n".join(out)
+
+
+def _progress(done: int, total: int) -> None:
+    if done % 25 == 0 and done < total:
+        print(f"{done} of {total} stocks", file=sys.stderr)
+
+
+def main(arguments: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m falcon.pipeline")
+    commands = parser.add_subparsers(dest="command", required=True)
+    scan = commands.add_parser("scan")
+    scan.add_argument("symbols", nargs="*", type=str.upper, metavar="SYMBOL")
+    scan.add_argument("--at", type=_moment, help="a past time, such as 2026-12-28T11:00 (IST)")
+    scan.add_argument("--top", type=int, default=25, help="lines to show; 0 shows all")
+    scan.add_argument("--demo", action="store_true", help="made-up stocks, nothing is kept")
+    options = parser.parse_args(arguments)
+    load_env()
+    assert_paper_only()
+    logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(levelname)s %(message)s")
+    if options.at and options.at > now():
+        parser.error("--at is in the future.")
+
+    # The demo never touches the real database.
+    engine = make_engine("sqlite://" if options.demo else None)
+    try:
+        create_all(engine)
+        if options.demo:
+            data = universe = DemoMarket.sample()
+            as_of = scan_time(options.at or data.end)
+            print("DEMO: these stocks and prices are made up.")
+        else:
+            data = DbMarketData(engine, load_data_config())
+            universe = StoredUniverse(engine)
+            as_of = scan_time(options.at or now())
+        stocks = universe.stocks(as_of.astimezone(IST).date())
+        if not stocks:
+            print(
+                "No recent stock list is stored for that day. Run `python -m falcon.universe "
+                "refresh` first.",
+                file=sys.stderr,
+            )
+            return 2
+        if options.symbols:
+            unknown = set(options.symbols) - {s.symbol for s in stocks}
+            if unknown:
+                print(f"Not in the F&O stock list: {', '.join(sorted(unknown))}", file=sys.stderr)
+                return 2
+            stocks = [s for s in stocks if s.symbol in options.symbols]
+        scanner = Scanner(data, universe, engines(), SELECTOR, ScanStore(engine), load())
+        result = scanner.run(as_of, stocks, _progress)
+        print(report(result, options.top))
+        return 1 if result.failed_stocks or result.failed_engines else 0
+    finally:
+        engine.dispose()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
