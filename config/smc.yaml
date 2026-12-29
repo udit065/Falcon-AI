@@ -1,0 +1,36 @@
+# Module 5, smart money concepts. The document lists the concepts but gives no numbers.
+# Everything marked provisional is a starting value that has not been tested on real data.
+
+swing_span: 3                   # provisional: bars on each side of a swing point
+minor_span: 1                   # provisional: same, for the small swings used as inducement
+atr_period: 14                  # usual textbook length
+displacement_atr: 1.5           # provisional: candle body, in ATRs of the bars before it
+displacement_body: 0.6          # provisional: body as a share of the candle's range
+fvg_min_atr: 0.1                # provisional: smaller gaps are ignored
+fvg_mitigation_depth: 0.5       # provisional: mitigated when this share of the gap is filled
+order_block_lookback: 10        # provisional: bars searched for the last opposite candle
+level_tolerance_atr: 0.1        # provisional: within this is an equal level, beyond is a sweep
+inducement_max_atr: 2.0         # provisional: how far from its zone the bait may be
+equilibrium_band: 0.05          # provisional: 45% to 55% of the range is neither side
+max_age: 150                    # provisional: bars after which an unused item is dropped
+
+# Scoring
+history: 500                    # bars read for each timeframe
+min_bars: 50                    # provisional
+timeframe_weights:              # provisional
+  1d: 0.20
+  4h: 0.25
+  1h: 0.25
+  15m: 0.20
+  5m: 0.10
+vote_weights:                   # provisional
+  structure: 0.40
+  zone: 0.25
+  liquidity: 0.20
+  location: 0.15
+choch_vote: 0.6                 # provisional: one change of character is weaker than a BOS
+no_displacement_factor: 0.7     # provisional: structure broken without a displacement candle
+inducement_vote: 0.5            # provisional: a sweep counts 1
+recent_bars: 10                 # provisional: how long a sweep or mitigation counts
+neutral_band: 0.15              # provisional: below this the result is NEUTRAL
+grace_minutes: 10               # provisional: how late the newest candle may be
