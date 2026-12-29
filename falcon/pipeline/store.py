@@ -15,7 +15,7 @@ from uuid import NAMESPACE_URL, uuid5
 from sqlalchemy import Engine, delete, func, select
 from sqlalchemy.dialects import postgresql, sqlite
 
-from falcon.contracts import Signal
+from falcon.contracts import Decision, Signal
 from falcon.core.db import EvidenceRow, SignalRow, session_factory
 
 
@@ -83,5 +83,22 @@ class ScanStore:
                     select(SignalRow).where(
                         SignalRow.as_of == newest, SignalRow.dedupe_key.startswith("scan|")
                     )
+                )
+            ]
+
+    def live_buys(self, as_of: datetime) -> list[Signal]:
+        """The BUY signals still valid at `as_of`, oldest first, without their evidence."""
+        buys = (Decision.BUY_CE.value, Decision.BUY_PE.value)
+        with self._sessions() as session:
+            return [
+                Signal.model_validate({**row.payload, "evidence": ()})
+                for row in session.scalars(
+                    select(SignalRow)
+                    .where(
+                        SignalRow.decision.in_(buys),
+                        SignalRow.as_of <= as_of,
+                        SignalRow.expires_at > as_of,
+                    )
+                    .order_by(SignalRow.as_of)
                 )
             ]

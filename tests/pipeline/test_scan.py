@@ -4,7 +4,16 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import func, select
 
-from falcon.contracts import Bias, Component, DataStatus, Decision, Evidence, Provenance, Timeframe
+from falcon.contracts import (
+    Bias,
+    Component,
+    DataStatus,
+    Decision,
+    Evidence,
+    Probability,
+    Provenance,
+    Timeframe,
+)
 from falcon.core.clock import IST, bar_close
 from falcon.core.db import EvidenceRow, SignalRow, create_all, make_engine, session_factory
 from falcon.core.registry import engines
@@ -13,6 +22,7 @@ from falcon.data.config import DataConfig
 from falcon.data.market import DbMarketData
 from falcon.data.quality import QualityLog
 from falcon.data.store import Store
+from falcon.decision import DecisionConfig, DecisionEngine
 from falcon.pipeline import workers
 from falcon.pipeline.__main__ import main, report
 from falcon.pipeline.config import PipelineConfig, load
@@ -22,6 +32,7 @@ from falcon.pipeline.scan import Scanner, scan_time
 from falcon.pipeline.store import ScanStore
 from falcon.strikes import SELECTOR
 from falcon.testing import FakeMarket
+from falcon.traps import DETECTOR
 from falcon.universe import StoredUniverse
 from falcon.universe.config import UniverseConfig
 from falcon.universe.instruments import Snapshot
@@ -30,6 +41,10 @@ RELEASE_1 = {
     Component.TREND_STRUCTURE, Component.SMC, Component.PRICE_MOMENTUM, Component.VOLUME_VWAP,
     Component.FUTURES_OI, Component.CHAIN_GREEKS, Component.LIQUIDITY,
 }  # fmt: skip
+
+
+def decider():
+    return DecisionEngine(SELECTOR, DETECTOR)
 
 
 @pytest.fixture
@@ -72,11 +87,12 @@ class Steady:
         return Evidence(**{**values, **changes})
 
 
-def scanner(db, market, found, *, selector=SELECTOR, store=None, **config):
+def scanner(db, market, found, *, selector=SELECTOR, store=None, risk=None, chance=None, **config):
     easy = {"watch_min_score": 10, "watch_min_lead": 5, "watch_min_coverage": 10}
-    return Scanner(
-        market, market, found, selector, store or ScanStore(db), PipelineConfig(**easy | config)
+    decider = DecisionEngine(
+        selector, DETECTOR, DecisionConfig(**easy | config), risk=risk, probability=chance
     )
+    return Scanner(market, market, found, decider, store or ScanStore(db), PipelineConfig())
 
 
 # The whole thing on made-up stocks
@@ -84,14 +100,14 @@ def scanner(db, market, found, *, selector=SELECTOR, store=None, **config):
 
 def test_full_scan_twice_stores_everything_once(db):
     market = DemoMarket.sample()
-    scan = Scanner(market, market, engines(), SELECTOR, ScanStore(db), load())
+    scan = Scanner(market, market, engines(), decider(), ScanStore(db), load())
     first = scan.run(market.end)
     assert not first.failed_stocks and not first.failed_engines
     assert len(first.rows) == 6
     assert {r.signal.decision for r in first.rows} == {Decision.WATCH, Decision.NO_TRADE}
     for row in first.rows:
         assert {e.component for e in row.signal.evidence} >= RELEASE_1
-        assert row.signal.plan is None
+        assert bool(row.signal.plan) is (row.signal.decision is Decision.WATCH)
     decisions = {r.signal.symbol: r.signal.decision for r in first.rows}
     assert decisions["DEMOUP"] is Decision.WATCH
     assert decisions["DEMOEMPTY"] is Decision.NO_TRADE
@@ -172,7 +188,7 @@ def test_watch_needs_every_condition(db):
 
     good = decide()
     assert good.decision is Decision.WATCH
-    assert good.data_quality == 0.9 and good.invalidation == ("trend_structure: it turns",)
+    assert good.data_quality == 0.9 and good.invalidation[-1] == "trend_structure: it turns"
     assert any("Contract to watch: TESTCO" in r for r in good.reasons)
 
     monday = datetime(2026, 12, 28, 10, 0, tzinfo=IST)
@@ -224,6 +240,33 @@ def test_memo_reads_once_and_never_shortens_an_answer():
     assert memo.source is source
 
 
+def test_a_buy_is_not_repeated_while_it_is_valid(db):
+    """Every safeguard is passed by hand here, to follow a BUY through the store."""
+    market = FakeMarket(days=60)
+    ready = Probability(
+        target1=0.6, target2=0.4, stop_loss=0.3, expected_pnl_per_lot=100,
+        expected_holding_days=2, calibrated=True, sample_size=500,
+    )  # fmt: skip
+    scan = scanner(
+        db, market, {"s": Steady()}, risk=lambda *_: (), chance=lambda *_: ready,
+        min_buy_score=10, buy_min_lead=5, buy_min_coverage=10,
+    )  # fmt: skip
+    first = market.end.replace(hour=11, minute=0)
+
+    def decision(minutes):
+        return scan.run(first + timedelta(minutes=minutes)).rows[0].signal
+
+    bought = decision(0)
+    assert bought.decision is Decision.BUY_CE
+    assert decision(0) == bought  # The same moment again is the same signal, not a repeat.
+    repeat = decision(5)
+    assert repeat.decision is Decision.WATCH
+    assert any("still valid" in reason for reason in repeat.reasons)
+    assert [s.id for s in ScanStore(db).live_buys(first + timedelta(minutes=5))] == [bought.id]
+    assert ScanStore(db).live_buys(first - timedelta(minutes=5)) == []
+    assert decision(15).decision is Decision.BUY_CE
+
+
 # The real database classes and worker processes
 
 
@@ -260,7 +303,7 @@ def test_same_result_from_the_database_and_from_worker_processes(db):
     universe.save(snapshot)
 
     scan = Scanner(
-        DbMarketData(db, DataConfig()), universe, engines(), SELECTOR, ScanStore(db), load()
+        DbMarketData(db, DataConfig()), universe, engines(), decider(), ScanStore(db), load()
     )
     here = scan.run(end)
     assert not here.failed_engines and not here.failed_stocks
@@ -269,7 +312,7 @@ def test_same_result_from_the_database_and_from_worker_processes(db):
     assert [r.signal for r in there.rows] == [r.signal for r in here.rows]
 
     joined = DemoMarket(markets)
-    fake = Scanner(joined, joined, engines(), SELECTOR, ScanStore(db), load()).run(end)
+    fake = Scanner(joined, joined, engines(), decider(), ScanStore(db), load()).run(end)
     for real, made_up in zip(here.rows, fake.rows, strict=True):
         assert real.signal.symbol == made_up.signal.symbol
         assert real.rating.coverage == made_up.rating.coverage
