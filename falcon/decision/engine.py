@@ -54,7 +54,7 @@ SIDE = {OptionType.CE: Bias.BULLISH, OptionType.PE: Bias.BEARISH}
 BUY = {OptionType.CE: Decision.BUY_CE, OptionType.PE: Decision.BUY_PE}
 
 
-class RiskCheck(Protocol):
+class RiskGate(Protocol):
     def __call__(self, stock: Stock, plan: TradePlan, as_of: datetime) -> Sequence[str]:
         """Module 21: why this trade must not be opened now. Empty means it may."""
         ...
@@ -87,7 +87,7 @@ class DecisionEngine:
         traps: TrapDetector,
         config: DecisionConfig | None = None,
         *,
-        risk: RiskCheck | None = None,
+        risk: RiskGate | None = None,
         probability: ProbabilityModel | None = None,
     ) -> None:
         self._selector = selector
