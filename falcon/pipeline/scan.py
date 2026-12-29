@@ -10,6 +10,7 @@ import json
 import logging
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import Executor
 from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta
 
@@ -31,6 +32,7 @@ from falcon.contracts import (
 from falcon.core.clock import IST, bar_close
 from falcon.data.quality import freshness
 from falcon.data.sessions import at, day_final_time, slot
+from falcon.pipeline import workers
 from falcon.pipeline.config import PipelineConfig
 from falcon.pipeline.memo import Memo
 from falcon.pipeline.score import Rating, rate
@@ -85,7 +87,7 @@ class Scanner:
         universe: Universe,
         engines: Mapping[str, EvidenceEngine],
         selector: ContractSelector,
-        store: ScanStore,
+        store: ScanStore | None,
         config: PipelineConfig,
     ) -> None:
         self._data = data
@@ -101,21 +103,29 @@ class Scanner:
         as_of: datetime,
         stocks: Sequence[Stock] | None = None,
         progress: Callable[[int, int], None] | None = None,
+        pool: Executor | None = None,
     ) -> ScanResult:
-        """One bad stock or engine never stops the rest."""
+        """One bad stock or engine never stops the rest.
+
+        `pool` comes from `falcon.pipeline.workers`. Its processes only read; every write
+        happens here.
+        """
         if stocks is None:
             stocks = self._universe.stocks(as_of.astimezone(IST).date())
         result = ScanResult(as_of)
-        for done, stock in enumerate(stocks, 1):
+        jobs = [pool.submit(workers.examine, s, as_of) for s in stocks] if pool else None
+        for i, stock in enumerate(stocks):
             try:
-                row = self._scan(stock, as_of, result.failed_engines)
+                row, failures = jobs[i].result() if jobs else self.examine(stock, as_of)
+                result.failed_engines += failures
+                assert self._store is not None
                 self._store.save(row.signal)
                 result.rows.append(row)
             except Exception as error:
                 self._note(f"scan of {stock.symbol}", error)
                 result.failed_stocks[stock.symbol] = type(error).__name__
             if progress:
-                progress(done, len(stocks))
+                progress(i + 1, len(stocks))
         return result
 
     def _note(self, what: str, error: Exception) -> None:
@@ -124,7 +134,9 @@ class Scanner:
         log.warning("%s failed: %r", what, error, exc_info=kind not in self._logged)
         self._logged.add(kind)
 
-    def _scan(self, stock: Stock, as_of: datetime, failures: Counter[str]) -> Row:
+    def examine(self, stock: Stock, as_of: datetime) -> tuple[Row, Counter[str]]:
+        """One stock, without storing it. Also returns which engines failed."""
+        failures: Counter[str] = Counter()
         # Every engine reads much the same data, so each stock's reads are kept until it is done.
         data, universe = Memo(self._data), Memo(self._universe)
         evidence: list[Evidence] = []
@@ -155,7 +167,8 @@ class Scanner:
             else:
                 if pick.leg is None:
                     against = [f"No suitable {rating.direction} contract: {pick.reasons[0]}"]
-        return Row(self._signal(stock, as_of, evidence, rating, pick, against), rating, pick)
+        signal = self._signal(stock, as_of, evidence, rating, pick, against)
+        return Row(signal, rating, pick), failures
 
     def _against(
         self, stock: Stock, as_of: datetime, data: MarketData, rating: Rating

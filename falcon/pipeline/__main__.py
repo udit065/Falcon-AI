@@ -25,6 +25,7 @@ from falcon.core.registry import engines
 from falcon.core.safety import assert_paper_only
 from falcon.data.config import load as load_data_config
 from falcon.data.market import DbMarketData
+from falcon.pipeline import workers
 from falcon.pipeline.config import load
 from falcon.pipeline.demo import DemoMarket
 from falcon.pipeline.scan import Row, Scanner, ScanResult, scan_time
@@ -126,8 +127,14 @@ def main(arguments: list[str] | None = None) -> int:
                 print(f"Not in the F&O stock list: {', '.join(sorted(unknown))}", file=sys.stderr)
                 return 2
             stocks = [s for s in stocks if s.symbol in options.symbols]
-        scanner = Scanner(data, universe, engines(), SELECTOR, ScanStore(engine), load())
-        result = scanner.run(as_of, stocks, _progress)
+        config = load()
+        scanner = Scanner(data, universe, engines(), SELECTOR, ScanStore(engine), config)
+        size = 1 if options.demo else workers.count(config.workers, len(stocks))
+        if size == 1:
+            result = scanner.run(as_of, stocks, _progress)
+        else:
+            with workers.pool(size, engine.url.render_as_string(hide_password=False)) as pool:
+                result = scanner.run(as_of, stocks, _progress, pool)
         print(report(result, options.top))
         return 1 if result.failed_stocks or result.failed_engines else 0
     finally:

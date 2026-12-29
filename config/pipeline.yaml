@@ -4,3 +4,4 @@ watch_min_lead: 10           # provisional: points by which it must beat the oth
 watch_min_coverage: 50       # provisional: weight, out of 100, that had valid data
 price_max_age_seconds: 600   # provisional: an older stock price means NO TRADE
 signal_valid_minutes: 15     # provisional
+workers: 0                   # processes that scan side by side; 0 is automatic

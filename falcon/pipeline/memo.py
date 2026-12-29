@@ -14,6 +14,12 @@ class Memo:
         self._source = source
         self._known: dict[tuple, Any] = {}
 
+    @property
+    def source(self) -> Any:
+        """What this wraps. Two stocks of one scan have the same source, so an engine can use
+        it to share a market-wide result between them."""
+        return self._source
+
     def _ask(self, method: str, *arguments: Any) -> Any:
         key = (method, *arguments)
         if key not in self._known:
