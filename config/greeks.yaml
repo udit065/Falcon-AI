@@ -1,0 +1,20 @@
+# Module 8. The requirement document gives none of these numbers.
+rate: 0.061                  # provisional: 91-day T-bill yield, about 6.1% (Dec 2026)
+max_age_minutes: 15          # provisional: older chains and legs are STALE
+max_iv_spread_pct: 10        # provisional: a wider bid/ask gives no usable premium for IV
+min_days_to_expiry: 3        # provisional: closer to expiry, Greeks are unstable
+forward_band: 0.06           # provisional: strikes this close to spot set the implied forward
+max_forward_gap: 0.05        # provisional: a larger gap from spot means spot and chain disagree
+hv_days: 20                  # provisional
+max_daily_move: 0.35         # provisional: a larger move is probably an unadjusted split
+iv_history_days: 252         # provisional: one year of sessions
+min_iv_history_days: 60      # provisional: below this, IV rank and percentile are UNKNOWN
+flow_lookback_minutes: 60    # provisional
+flow_min_oi_change: 0.01     # provisional: total OI change / total OI needed to read positioning
+iv_noise: 0.003              # provisional: an IV change under 0.3 points is noise
+skew_scale: 0.02             # provisional: a 2-point risk-reversal move is large
+flow_weight: 0.7             # provisional
+skew_weight: 0.3             # provisional
+neutral_below: 0.2           # provisional: a weaker score is NEUTRAL
+max_model_error_pct: 8       # provisional: a worse fit to market premiums is CONFLICTING
+min_validated_legs: 3        # provisional: fewer checked legs means the model is unvalidated

@@ -1,0 +1,28 @@
+# Module 4, multi-timeframe analysis. The document gives each timeframe a purpose but no
+# numbers. Everything marked provisional has not been tested on real data.
+
+weights:                        # provisional: larger timeframes count for more
+  1d: 0.30                      # major trend
+  4h: 0.25                      # market structure
+  1h: 0.20                      # direction confirmation
+  15m: 0.15                     # setup identification
+  5m: 0.10                      # entry confirmation
+
+# What the trend score of each timeframe is made of. 4H leans on structure, its purpose.
+mix:                            # provisional
+  1d: {averages: 0.50, structure: 0.25, supertrend: 0.25}
+  4h: {averages: 0.20, structure: 0.60, supertrend: 0.20}
+  1h: {averages: 0.40, structure: 0.30, supertrend: 0.30}
+  15m: {averages: 0.40, structure: 0.30, supertrend: 0.30}
+  5m: {averages: 0.40, structure: 0.30, supertrend: 0.30}
+
+min_bars: 50                    # the slowest average that is always needed is the 50 EMA
+swing_span: 2                   # provisional
+trend_band: 0.30                # provisional: below this a timeframe is NEUTRAL
+neutral_band: 0.20              # provisional: below this the combined trend is NEUTRAL
+weak_adx: 20                    # provisional: below this a trend is weak
+weak_factor: 0.5                # provisional
+against_momentum_factor: 0.75   # provisional: 1H momentum disagrees with the trend
+level_tolerance_atr: 0.5        # provisional: in 1H ATRs
+near_level_atr: 1.0             # provisional: in 1H ATRs
+grace_minutes: 10               # provisional

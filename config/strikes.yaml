@@ -1,0 +1,23 @@
+# Module 9. The requirement document gives none of these numbers.
+holding_days: 3              # provisional: calendar days a trade is expected to last
+min_days_to_expiry: 10       # provisional: 3 days held, and out before the delivery-margin days (E-4)
+max_days_to_expiry: 45       # provisional: always leaves at least one monthly expiry
+min_delta: 0.35              # provisional: below this, cheap out-of-the-money options
+max_delta: 0.75              # provisional: above this, deep in the money and usually illiquid
+target_delta: 0.55           # provisional: at the money to slightly in the money
+max_spread_pct: 3.0          # provisional
+min_oi_lots: 100             # provisional
+min_volume_lots: 50          # provisional
+good_oi_lots: 1000           # provisional: full marks for open interest
+good_volume_lots: 1000       # provisional: full marks for volume
+min_quote_lots: 1            # provisional: lots shown at the best ask and bid
+min_premium: 1.0             # provisional: rupees; one tick is too large a share of less
+max_theta_pct: 15            # provisional: share of premium lost to time over the holding period
+max_iv_hv_ratio: 2.0         # provisional: IV at this multiple of HV scores zero
+min_suitability: 0.5         # provisional
+weights:                     # provisional, sum to 1
+  delta: 0.25
+  liquidity: 0.30
+  move_capture: 0.25
+  theta: 0.10
+  iv: 0.10

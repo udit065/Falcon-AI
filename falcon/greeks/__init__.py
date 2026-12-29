@@ -1,1 +1,7 @@
-"""Not built yet. See docs/BUILD_PLAN.md for the piece that owns this package."""
+"""Module 8: option pricing, Greeks, implied and historical volatility."""
+
+from falcon.greeks.engine import GreeksEngine
+
+ENGINE = GreeksEngine()
+
+__all__ = ["ENGINE", "GreeksEngine"]
