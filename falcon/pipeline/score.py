@@ -50,9 +50,7 @@ def rate(evidence: Sequence[Evidence]) -> Rating:
     totals = dict.fromkeys(OptionType, 0.0)
     coverage = 0.0
     for component, weight in INITIAL_WEIGHTS.items():
-        valid = [
-            e for e in evidence if e.component is component and e.status is DataStatus.VALID
-        ]
+        valid = [e for e in evidence if e.component is component and e.status is DataStatus.VALID]
         if not valid:
             continue
         coverage += weight

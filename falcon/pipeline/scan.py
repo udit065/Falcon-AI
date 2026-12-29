@@ -253,5 +253,5 @@ def _check(
         raise ValueError("the engine's evidence does not cover its components")
     if any(e.symbol != stock.symbol or e.as_of != as_of for e in found):
         raise ValueError("the evidence is for another stock or time")
-    for e in found:  # NaN or an odd type in `metrics` would break the database, so stop it here.
+    for e in found:  # `metrics` can hold anything; what cannot be stored must fail here.
         json.dumps(e.model_dump(mode="json"), allow_nan=False)
