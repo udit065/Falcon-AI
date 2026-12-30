@@ -25,7 +25,7 @@ class Metrics(BaseModel):
     average_win: float | None = None
     average_loss: float | None = None
     risk_reward: float | None = None  # average win / average loss, as achieved
-    exits: dict[str, int] = {}
+    exits: dict[str, int] = {}  # what closed the last part of each trade
 
 
 class Summary(Metrics):
@@ -42,7 +42,7 @@ def measure(trades: Sequence[Trade]) -> Metrics:
     wins, losses = [n for n in nets if n > 0], [-n for n in nets if n <= 0]
     exits: dict[str, int] = defaultdict(int)
     for t in trades:
-        exits[t.outcome.why.value] += 1
+        exits[t.why] += 1
     win = sum(wins) / len(wins) if wins else None
     loss = sum(losses) / len(losses) if losses else None
     return Metrics(

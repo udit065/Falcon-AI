@@ -171,11 +171,12 @@ class Collector:
         plan = self._plan(stock, leg, as_of)
         if isinstance(plan, str):
             return Candidate(why_not=f"no trade plan: {plan}")
-        found = simulate(plan, as_of, self._data, calendar, self._cfg)
+        traded = (leg.quote.volume or 0) / leg.contract.lot_size
+        found = simulate(stock, plan, as_of, self._data, calendar, self._cfg, traded)
         filled = isinstance(found, dict)
         return Candidate(
             contract=leg.contract,
-            volume_lots=(leg.quote.volume or 0) / leg.contract.lot_size,
+            volume_lots=traded,
             traps=blockers,
             outcomes=found if filled else {},
             why_not=None if filled else found,

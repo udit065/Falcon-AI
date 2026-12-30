@@ -143,6 +143,11 @@ class Advice(Model):
     warnings: tuple[str, ...] = ()
 
 
+def booked_lots(lots: int, target: int, shares: Sequence[float]) -> int:
+    """Lots of a position sold in all once a target (1 to 3) is reached. The last sells the rest."""
+    return lots if target == 3 else math.floor(lots * shares[target - 1] + 0.5)
+
+
 def usable(quote: Quote | None, now: datetime, max_age_minutes: float) -> bool:
     """Whether an order could be filled at this quote now."""
     return (
@@ -298,9 +303,8 @@ class _Walk:
             n = self.held.targets_hit
             self.change(targets_hit=n + 1)
             lot = plan.contract.lot_size
-            lots = self.held.opened // lot
             due = self.held.opened if n == 2 else (
-                math.floor(lots * cfg.booked_after_target[n] + 0.5) * lot
+                booked_lots(self.held.opened // lot, n + 1, cfg.booked_after_target) * lot
             )  # fmt: skip
             sold = self.held.opened - self.held.quantity
             self.sell(

@@ -7,18 +7,18 @@ entry_window_minutes: 15     # provisional: after this an unfilled order is drop
 max_quote_age_minutes: 15    # provisional: older prices can neither fill nor close a trade
 slippage_pct: 0.5            # provisional: of premium, on each side, on top of the bid/ask spread
 assumed_spread_pct: 2.0      # provisional: used only where bid and ask were never recorded
-expiry_exit_days: 4          # provisional: out before the physical-delivery margin days (E-4)
 
-# Entry range, stop and targets come from the live trade plan (falcon/decision/plan.py). These are
-# ways to use it: how far the stop is, as a multiple of the plan's, which target closes the trade,
-# and the calendar days held. The first is the standard; the others test how sensitive results are.
+# Entry range, stop and targets come from the live trade plan (falcon/decision/plan.py), and the
+# exits are those of paper trading (config/management.yaml). `standard` changes nothing. The others
+# change one thing each, to test how sensitive results are: stop_scale (the distance to the stop,
+# times the plan's), booked_after_target, trail_r or holding_days (as in config/management.yaml).
 exits:                       # provisional
-  standard: {stop_scale: 1, target: 2, holding_days: 3}
-  tight_stop: {stop_scale: 0.7, target: 2, holding_days: 3}
-  wide_stop: {stop_scale: 1.4, target: 2, holding_days: 3}
-  near_target: {stop_scale: 1, target: 1, holding_days: 3}
-  far_target: {stop_scale: 1, target: 3, holding_days: 3}
-  longer_hold: {stop_scale: 1, target: 2, holding_days: 7}
+  standard: {}
+  tight_stop: {stop_scale: 0.7}
+  wide_stop: {stop_scale: 1.4}
+  sell_early: {booked_after_target: [0.67, 1.0, 1.0]}
+  sell_late: {booked_after_target: [0.0, 0.33, 1.0]}
+  longer_hold: {holding_days: 7}
 
 # The capital and the main risk limits come from config/risk.yaml, so they are kept in one place.
 max_volume_share_pct: 2      # provisional: most of the option's volume so far that day in one trade
