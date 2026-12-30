@@ -88,6 +88,21 @@ def only_one(path: Path) -> IO[bytes] | None:
     return file
 
 
+class _Power(ctypes.Structure):
+    _fields_ = [
+        ("line", ctypes.c_ubyte), ("flag", ctypes.c_ubyte), ("percent", ctypes.c_ubyte),
+        ("saver", ctypes.c_ubyte), ("seconds", ctypes.c_uint32), ("full", ctypes.c_uint32),
+    ]  # fmt: skip
+
+
+def battery() -> int | None:
+    """Percent left while a Windows laptop runs on its battery, otherwise None."""
+    power = _Power()
+    if not WINDOWS or not ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(power)):
+        return None
+    return power.percent if power.line == 0 and power.percent <= 100 else None
+
+
 def stay_awake(on: bool) -> None:
     """Keeps Windows from going to sleep by itself. Closing the lid still does."""
     if WINDOWS:

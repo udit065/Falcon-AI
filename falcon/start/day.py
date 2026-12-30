@@ -37,6 +37,7 @@ NEWS_FROM = time(8, 0)
 QUIET_UNTIL = time(8, 30)  # Later, a long job could still run when the market opens.
 LIVE_FROM = time(9, 0)
 FIRST_SCAN = time(9, 25)
+GIVE_UP = time(11, 0)  # By now even a late start should have loaded the price history.
 LIVE_ENDS = time(15, 45)  # `falcon.data live` ends by itself at 15:46.
 CLOSED = time(15, 50)
 INVESTORS_READY = time(19, 30)
@@ -59,6 +60,11 @@ class Facts(Protocol):
     def late(self, day: date) -> tuple[list[str], list[str]]: ...
     def prices_fresh(self, moment: datetime) -> bool: ...
     def has_scan(self) -> bool: ...
+
+
+class Tell(Protocol):
+    def add(self, kind: str, text: str, moment: datetime) -> None: ...
+    def flush(self, moment: datetime) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -123,15 +129,18 @@ class Day:
         prices: bool,
         alerts: bool,
         browser: bool = True,
+        dashboard: bool = True,
+        tell: Tell,
     ) -> None:
         self._facts, self._run, self._done, self._config = facts, run, done, config
         self._say = say
         self._prices = prices
-        self._services = {
-            "dashboard": Service(
+        self._tell = tell
+        self._services: dict[str, Service] = {}
+        if dashboard:
+            self._services["dashboard"] = Service(
                 ("falcon.dashboard", *(() if browser else ("--no-browser",))), "The dashboard"
             )
-        }
         if alerts:
             self._services["alerts"] = Service(("falcon.telegram", "run"), "Telegram alerts")
         if prices:
@@ -145,14 +154,16 @@ class Day:
         self._waiting = False
         self._has_list = False
         self._again: dict[str, datetime] = {}  # When to try failed work again.
-        self._made_up = not facts.has_scan()  # What the dashboard shows.
-        self._address: str | None = None
+        self._checked: datetime | None = None  # When live prices were last looked for.
+        self._flowing: bool | None = None
+        self._made_up = dashboard and not facts.has_scan()  # What the dashboard shows.
+        self.address: str | None = None  # Of the dashboard.
 
-    @property
-    def busy(self) -> bool:
-        """Whether the computer should stay awake."""
-        live = self._services.get("live")
-        return self._job is not None or bool(live and live.program)
+    def busy(self, moment: datetime) -> bool:
+        """Whether the computer must stay awake: on market days until the day's data is in.
+        A computer that a timer woke would otherwise sleep again after two minutes."""
+        market_day = moment.weekday() < 5 and LIST_READY <= moment.time() < CLOSED
+        return self._job is not None or (self._prices and market_day)
 
     def tick(self, moment: datetime) -> None:
         """Called every few seconds."""
@@ -160,6 +171,8 @@ class Day:
         for name, service in self._services.items():
             self._keep(name, service, moment)
         self._show_address()
+        self._watch_prices(moment)
+        self._tell.flush(moment)
         if self._prices and self._job is None:
             job = self._next(moment)
             if job:
@@ -214,13 +227,14 @@ class Day:
             service.started, service.again = moment, None
 
     def _show_address(self) -> None:
-        program = self._services["dashboard"].program
-        if self._address or program is None:
+        service = self._services.get("dashboard")
+        program = service.program if service else None
+        if self.address or program is None:
             return
         found = re.search(r"http://localhost:\d+", "\n".join(program.lines()))
         if found:
-            self._address = found[0]
-            self._say(f"The dashboard is at {self._address}.")
+            self.address = found[0]
+            self._say(f"The dashboard is at {self.address}.")
 
     def _real_dashboard(self) -> None:
         """The dashboard started with made-up stocks, because there was no scan yet."""
@@ -229,7 +243,42 @@ class Day:
             service.program.stop()
         service.program = service.again = None
         service.arguments = ("falcon.dashboard", "--no-browser")  # The page reloads itself.
-        self._made_up, self._address = False, None
+        self._made_up, self.address = False, None
+
+    def _watch_prices(self, moment: datetime) -> None:
+        """Tells the owner's phone, once a day each, that prices flow or that they stopped."""
+        if "live" not in self._services:
+            return
+        market = moment.weekday() < 5 and FIRST_SCAN <= moment.time() < SESSION_CLOSE
+        started = self._live_since
+        if started and started.date() == moment.date():
+            due = started + FILL
+        else:
+            due = at(moment.date(), GIVE_UP)
+        if not market or moment < due:
+            self._flowing = None
+            return
+        if self._checked and moment - self._checked < timedelta(minutes=1):
+            return
+        self._checked = moment
+        flowing, before = self._facts.prices_fresh(moment), self._flowing
+        self._flowing = flowing
+        if flowing:
+            if before is False:
+                self._say("Live prices arrive again.")
+                self._tell.add("back", "Live prices arrive again, and the scans go on.", moment)
+            self._tell.add("works", "Falcon is running and live prices arrive.", moment)
+        elif before:
+            self._say("Live prices stopped. Falcon keeps trying.")
+            self._tell.add(
+                "stopped", "PROBLEM: live prices stopped, so there are no new scans. Falcon "
+                "keeps trying by itself. Check the internet connection.", moment,
+            )  # fmt: skip
+        elif before is None:
+            self._tell.add(
+                "none", "No live prices arrive. That is normal on a market holiday. On any other "
+                "day something is wrong: look at the Falcon window.", moment,
+            )  # fmt: skip
 
     # Jobs
 
@@ -248,6 +297,12 @@ class Day:
             last = next((x for x in reversed(program.lines()) if x.strip()), "no reason given")
             self._say(f"PROBLEM: {job.name} did not work: {last.strip()[:200]}")
             self._again[job.mark] = moment + RETRY
+            if job.name in ("list", "history"):
+                self._tell.add(
+                    job.name, f"PROBLEM: {job.say.partition('.')[0]} did not work. Falcon tries "
+                    "again by itself. The Upstox token or the internet connection may be the "
+                    "reason.", moment,
+                )  # fmt: skip
         if job.name == "scan":
             line = next((x for x in program.lines() if x.startswith("Scan of ")), None)
             if line:

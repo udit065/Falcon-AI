@@ -5,7 +5,11 @@ rem The first time, it sets everything up in the .venv folder next to it.
 setlocal
 cd /d "%~dp0"
 title Falcon AI
+rem --unattended: nobody is there to press a key, so it tries again instead of asking.
+set "ALONE="
+if "%~1"=="--unattended" set "ALONE=1"
 
+:begin
 if exist ".venv\Scripts\python.exe" goto install
 
 set "PY="
@@ -21,6 +25,7 @@ echo 1. Get it from https://www.python.org/downloads/
 echo 2. In its installer, tick "Add python.exe to PATH".
 echo 3. Double-click this file again.
 echo.
+if defined ALONE exit /b 1
 pause
 exit /b 1
 
@@ -46,5 +51,11 @@ exit /b 0
 :failed
 echo.
 echo Something went wrong. The lines above say what.
+if not defined ALONE goto ask
+echo Trying again in a minute.
+ping -n 61 127.0.0.1 >nul
+goto begin
+
+:ask
 pause
 exit /b 1

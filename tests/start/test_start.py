@@ -1,7 +1,9 @@
 import os
+import subprocess
 import sys
 import time
 from datetime import date, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -10,8 +12,10 @@ from falcon.core.db import CandleRow, UniverseMember, create_all, make_engine, s
 from falcon.start.__main__ import write_env
 from falcon.start.config import StartConfig, load
 from falcon.start.day import Day, Done, last_finished
-from falcon.start.processes import Program, only_one
+from falcon.start.notices import Notices
+from falcon.start.processes import Program, battery, only_one
 from falcon.start.stored import Stored
+from falcon.telegram.client import TelegramError
 
 MONDAY = date(2026, 12, 28)
 STOCKS, FUTURES = [f"NSE_EQ|{i}" for i in range(245)], [f"NSE_FO|{i}" for i in range(450)]
@@ -33,9 +37,13 @@ class World:
         self.done_history = None
         self.log, self.said = [], []
         self.running = {}
-        options = {"prices": True, "alerts": True, **options}
+        self.phone = []
+        done = Done(path / "start.json")
+        options = {
+            "prices": True, "alerts": True, "tell": Notices(self.phone.append, done), **options,
+        }  # fmt: skip
         self.day = Day(
-            self, self.run, Done(path / "start.json"), config or StartConfig(), self.said.append,
+            self, self.run, done, config or StartConfig(), self.said.append,
             **options,
         )  # fmt: skip
 
@@ -175,6 +183,103 @@ def test_without_tokens_only_the_dashboard_runs(tmp_path):
     assert [name for _, name, _ in world.log] == ["dashboard"]
 
 
+def told(world):
+    return [text.split("\n")[1] for text in world.phone]
+
+
+def test_the_phone_hears_once_a_day_that_it_works_and_when_prices_stop(tmp_path):
+    world = World(tmp_path, at("08:00")).until("10:00")
+    assert told(world) == ["Falcon is running and live prices arrive."]
+    assert "09:25" in world.phone[0]
+    for clock in ("11:00", "13:00"):  # They stop twice.
+        world.fresh = False
+        world.until(clock)
+        world.fresh = True
+        world.until(clock.replace(":00", ":30"))
+    assert len(world.phone) == 3
+    assert "prices stopped" in world.phone[1] and "arrive again" in world.phone[2]
+    world.until("20:00")
+    assert len(world.phone) == 3
+
+
+def test_the_phone_hears_when_no_prices_come_or_the_history_fails(tmp_path):
+    world = World(tmp_path, at("08:00"), codes={"history": 2})
+    world.fresh = False
+    world.until("15:00")
+    assert ["Loading price history" in world.phone[0], "holiday" in world.phone[1]] == [True, True]
+    assert len(world.phone) == 2
+    assert World(tmp_path, at("15:01"), prices=False).until("16:00").phone == []
+
+
+def test_a_notice_waits_for_the_connection_and_is_not_repeated(tmp_path):
+    sent, online = [], []
+
+    def send(text):
+        if not online:
+            raise TelegramError("no network")
+        sent.append(text)
+
+    done = Done(tmp_path / "start.json")
+    notices = Notices(send, done)
+    notices.add("crash", "a <b> c", at("08:00"))
+    online.append(True)
+    notices.flush(at("08:00"))
+    assert sent == []
+    notices.flush(at("08:01"))
+    assert len(sent) == 1 and "a &lt;b&gt; c" in sent[0]
+    Notices(send, Done(tmp_path / "start.json")).add("crash", "again", at("09:00"))
+    assert len(sent) == 1
+
+
+def test_the_computer_stays_awake_until_the_data_is_in(tmp_path):
+    world = World(tmp_path, at("06:20"), minutes=SHORT)
+    awake = {}
+    for clock in ("08:30", "12:00", "15:49", "15:51", "18:00", "23:00"):
+        awake[clock] = world.until(clock).day.busy(world.moment)
+    assert list(awake.values()) == [True, True, True, True, False, False]
+
+
+def test_a_server_can_run_without_the_dashboard(tmp_path):
+    world = World(tmp_path, at("09:00"), dashboard=False).until("10:00")
+    assert world.times("dashboard") == [] and world.times("scan")
+
+
+ON_WINDOWS_CI = os.name == "nt" and bool(os.environ.get("CI"))  # It changes the computer.
+ROOT = Path(__file__).parents[2]
+
+
+@pytest.mark.skipif(not ON_WINDOWS_CI, reason="needs a throwaway Windows computer")
+def test_windows_starts_it_by_itself_and_stops_doing_so():
+    def shell(*arguments):
+        return subprocess.run(
+            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", *arguments],
+            capture_output=True, text=True, cwd=ROOT,
+        )  # fmt: skip
+
+    script = ("-File", r"falcon\start\windows_task.ps1", "-Do")
+    turned_on = shell(*script, "on")
+    assert turned_on.returncode == 0 and "Done." in turned_on.stdout, turned_on.stderr
+    assert "PROBLEM" not in turned_on.stdout
+    task = shell("-Command", "Export-ScheduledTask -TaskName 'Falcon AI'").stdout
+    for part in ("<WakeToRun>true", "<StartWhenAvailable>true", "<ExecutionTimeLimit>PT0S",
+                 "<DisallowStartIfOnBatteries>false", "Open Falcon.bat", "--unattended",
+                 "<Friday"):  # fmt: skip
+        assert part in task
+    assert "<Saturday" not in task
+    assert shell(*script, "off").returncode == 0
+    assert "Falcon AI" not in shell("-Command", "Export-ScheduledTask 'Falcon AI'").stdout
+
+
+@pytest.mark.skipif(not ON_WINDOWS_CI, reason="installs Falcon into .venv")
+def test_the_start_file_installs_and_starts():
+    ran = subprocess.run(
+        ["cmd", "/c", "Open Falcon.bat", "--help"], capture_output=True, text=True, cwd=ROOT,
+        stdin=subprocess.DEVNULL, timeout=900,
+    )  # fmt: skip
+    assert ran.returncode == 0, ran.stdout + ran.stderr
+    assert "falcon.start" in ran.stdout
+
+
 def test_stopping_stops_everything(tmp_path):
     world = World(tmp_path, at("09:00")).until("09:25")
     world.day.tick(at("09:26"))
@@ -235,6 +340,10 @@ def test_a_program_is_logged_and_stopped(tmp_path, monkeypatch):
     assert serving.code() is None
     serving.stop()
     assert serving.code() is not None
+
+
+def test_the_battery_can_be_read():
+    assert battery() in (None, *range(101))
 
 
 def test_only_one_window(tmp_path):
