@@ -36,6 +36,14 @@ The best time is before 8:30 in the morning; later also works, but it first has 
 
 Close the window to stop everything. Starting again repeats nothing that is done. The computer must stay on: an open lid and a power cable are enough, because Falcon keeps Windows awake while it works. If something stops, its last words are in `var/logs`. Do not run `falcon.data live` or `falcon.telegram run` in another window beside it. Paper trading (below) is not part of it.
 
+## Start it while you sleep
+
+On Windows, double-click `Start Falcon by itself.bat` and choose 1. Windows then wakes the computer at 8:00 from Monday to Friday and starts Falcon. The same file turns it off again. In the evening leave the laptop asleep with the lid open and signed in, not shut down. Plug it in if you can: a battery may be empty before the market closes, and Falcon only warns you once it is low. Some laptops ignore the timer, so try it for one morning.
+
+If Falcon crashes, it starts again after a minute. It keeps the computer awake until the day's prices are in. With Telegram set up it writes once each market morning that it works, and when live prices stop. If the computer never woke, it cannot write: no message by 9:45 means that it did not start.
+
+Without a laptop, [a rented Linux server](docs/SERVER.md) does the same.
+
 ## Open only the dashboard
 
 ```
