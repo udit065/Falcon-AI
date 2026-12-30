@@ -7,7 +7,9 @@
 | 7 December 2026 | 15:30 | 15:30 to 15:45 | 15:45 |
 
 Source for the current row: NSE's "Closing Auction Session" page, updated 7 December
-2026. The August row comes from broker notices (Groww, Axis Direct).
+2026. The August row comes from broker notices (Groww, Axis Direct). The Diwali session on
+Sunday 8 November 2026 began at 14:20 (NSE circular 149/2026, as reported by BrokerLens and
+Moneycontrol).
 
 `falcon.core.clock` keeps one grid, 09:15 to 15:30, for every instrument. This module says
 which part of that grid was really traded, and when a daily bar was final.
@@ -18,10 +20,11 @@ from __future__ import annotations
 from datetime import date, datetime, time, timedelta
 
 from falcon.contracts import Timeframe
-from falcon.core.clock import IST, SESSION_CLOSE, SESSION_OPEN
+from falcon.core.clock import IST, SESSION_CLOSE, SESSION_OPEN, bar_close
 
 _AUCTION_STARTS = date(2026, 8, 3)
 _AUCTION_MOVES = date(2026, 12, 7)
+_LATE_OPENINGS = {date(2026, 11, 8): time(14, 20)}
 FIVE_MINUTES = timedelta(minutes=5)
 
 
@@ -46,6 +49,17 @@ def last_trade_time(instrument_key: str, day: date) -> datetime:
     if is_stock(instrument_key) and day < _AUCTION_MOVES:
         return at(day, time(15, 15))
     return at(day, SESSION_CLOSE)
+
+
+def bar_starts(instrument_key: str, day: date, timeframe: Timeframe) -> list[datetime]:
+    """The bars of the 09:15 to 15:30 grid in which this instrument could trade that day."""
+    opening = at(day, SESSION_OPEN)
+    if timeframe is Timeframe.D1:
+        return [opening]
+    first = at(day, _LATE_OPENINGS.get(day, SESSION_OPEN))
+    last = last_trade_time(instrument_key, day)
+    grid = (opening + timedelta(minutes=m) for m in range(0, 375, timeframe.minutes))
+    return [start for start in grid if start < last and bar_close(start, timeframe) > first]
 
 
 def day_final_time(instrument_key: str, day: date) -> datetime:
