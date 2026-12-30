@@ -1,0 +1,23 @@
+# Module 22, trade management. The requirement document names these exits but gives no numbers,
+# so every value is provisional: a starting point that has not been tested on real data.
+
+max_quote_age_minutes: 15    # provisional: same as config/backtest.yaml; an older price closes nothing
+
+# Share of the lots sold in total once each target is reached, rounded to whole lots. A single
+# lot closes at target 2, the target that the reward for the risk is measured at.
+booked_after_target: [0.33, 0.67, 1.0]  # provisional
+
+# "R" is the distance from the entry to the first stop.
+breakeven_r: 1.0             # provisional: after a gain of this many R (or target 1) no loss is allowed
+trail_r: 1.0                 # provisional: from target 1 on, the stop follows this many R below the peak
+
+holding_days: 3              # provisional: calendar days, same as config/decision.yaml
+expiry_exit_days: 4          # provisional: out before the physical-delivery margin days (E-4)
+
+# These two close a trade only while it is below its entry price and no target was reached.
+max_iv_drop_pct: 25          # provisional: IV this much lower than at the entry, as a share of it
+max_daily_theta_pct: 8       # provisional: premium lost to one day's time decay
+
+max_evidence_age_minutes: 15 # provisional
+exhaustion_strength: 0.5     # provisional: momentum against a trade in profit closes it
+invalidation_strength: 0.5   # provisional: trend structure against the trade closes it

@@ -1,0 +1,22 @@
+# Module 24, paper trading. The paper capital and the limits on it are in config/risk.yaml.
+
+check_seconds: 30            # provisional: how often `trade` looks at signals and positions
+max_quote_age_minutes: 15    # provisional: same as config/backtest.yaml; an older price fills nothing
+slippage_pct: 0.5            # provisional: of premium, on each side; targets are limit orders
+max_volume_share_pct: 2      # provisional: the most of the option's volume today that one order takes
+
+# Buying the same stock again after a trade in it was closed.
+reentry_wait_minutes: 60     # provisional
+max_entries_per_stock_a_day: 2  # provisional
+
+# Charges by date, the same as in config/backtest.yaml. Brokerage is what Zerodha and Upstox Plus
+# ask; Upstox Basic asks Rs 30. Selling at expiry costs the same tax; delivery charges of a
+# settled option are not included, since trades close before the delivery days.
+brokerage_per_order: 20
+gst_pct: 18
+sebi_pct: 0.0001             # Rs 10 a crore
+stamp_pct: 0.003             # on the purchase
+stt_sell_pct:                # on the premium when an option is sold
+  2026-04-01: 0.15
+exchange_pct:                # NSE, on the premium, each side
+  2026-03-01: 0.03553
