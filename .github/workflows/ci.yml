@@ -17,3 +17,14 @@ jobs:
       - run: pip install -e ".[dev,ml,web]"
       - run: ruff check .
       - run: pytest
+  # The owner runs Falcon on Windows.
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e ".[dev,ml,web,stream]"
+      - run: pytest
