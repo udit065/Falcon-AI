@@ -12,16 +12,26 @@ import multiprocessing
 import os
 from collections.abc import Callable, Sequence
 from concurrent.futures import ProcessPoolExecutor, as_completed
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
 from sqlalchemy import Engine, func, select
 
-from falcon.backtest.collect import Collector, Setup
+from falcon.backtest.collect import Collector, Setup, trading_days
 from falcon.backtest.config import BacktestConfig, load
 from falcon.backtest.market import AssumedUniverse, GuardedMarket, RebuiltMarket
-from falcon.core.config import CONFIG_DIR
-from falcon.core.db import CandleRow, ChainSnapshot, UniverseMember, make_engine, session_factory
+from falcon.contracts import Stock
+from falcon.core.clock import IST, now
+from falcon.core.config import CONFIG_DIR, database_url
+from falcon.core.db import (
+    CandleRow,
+    ChainSnapshot,
+    ModelRow,
+    UniverseMember,
+    create_all,
+    make_engine,
+    session_factory,
+)
 from falcon.core.registry import engines
 from falcon.core.safety import assert_paper_only
 from falcon.data.config import load as load_data_config
@@ -45,7 +55,7 @@ def open_market(engine: Engine, cfg: BacktestConfig, assume_universe: bool):
 
 
 def fingerprint(engine: Engine, last: date, *parts: object) -> str:
-    """Changes whenever the code, the settings or the data up to `last` change."""
+    """Changes with the code, the settings, the approved models and the data up to `last`."""
     digest = hashlib.sha256(json.dumps([str(p) for p in parts]).encode())
     files = [*sorted(PACKAGE.rglob("*.py")), *sorted(CONFIG_DIR.glob("*.yaml"))]
     for file in files:
@@ -57,7 +67,42 @@ def fingerprint(engine: Engine, last: date, *parts: object) -> str:
                 select(func.count(), func.max(table.received_ts)).where(table.data_ts <= end)
             ).one()
             digest.update(repr(tuple(row)).encode())
+        # The AI engine answers with the approved models, so another model is another result.
+        approved = select(ModelRow.id).where(ModelRow.approved_at.is_not(None))
+        digest.update(repr(sorted(session.scalars(approved))).encode())
     return digest.hexdigest()[:16]
+
+
+def stored_setups(
+    first: date, last: date | None, cache: Path, *, symbols: Sequence[str] = (),
+    assume_universe: bool = False, workers: int = 0,
+    report: Callable[[str], None] = lambda _: None,
+) -> tuple[list[Setup], list[date]]:  # fmt: skip
+    """The setups of every day that has a stock list and prices, and those days."""
+    url, today = database_url(), now().astimezone(IST).date()
+    last = min(last or today, today)
+    engine = make_engine(url)
+    create_all(engine)
+    market, universe = open_market(engine, load(), assume_universe)
+    probe: dict[str, Stock] = {}
+    for back in range(0, (last - first).days + 1, 7):
+        for stock in universe.stocks(last - timedelta(days=back)):
+            if not symbols or stock.symbol in symbols:
+                probe.setdefault(stock.symbol, stock)
+    # Trades may end after the last tested day, so the calendar goes on to today.
+    calendar = trading_days(market, list(probe.values()), first, today)
+    wanted = [d for d in calendar if d <= last]
+    days = [d for d in wanted if universe.stocks(d)]
+    engine.dispose()
+    if len(days) < len(wanted):
+        report(f"{len(wanted) - len(days)} days left out: no stock list was stored for them.")
+    if not days:
+        return [], []
+    setups = collect(
+        url, days, calendar, cache, symbols=tuple(symbols) or None,
+        assume_universe=assume_universe, workers=workers, report=report,
+    )  # fmt: skip
+    return setups, days
 
 
 def collect(

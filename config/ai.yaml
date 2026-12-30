@@ -1,0 +1,33 @@
+# Module 17, AI predictions. The requirement document names the models and what they predict but
+# gives no numbers: everything marked provisional is a starting value, not tested on real data.
+# These validation rules also judge the probability model (Module 18).
+
+scan_times: ["10:30", "12:30", "14:15"]  # provisional: the moments of a day a model learns from
+threads: 0                   # 0 uses every processor while training
+
+# What a model may use at a live scan.
+max_price_age_minutes: 30    # provisional: an older stock price gives UNKNOWN
+max_model_age_days: 120      # provisional: an older model gives UNKNOWN until it is trained again
+
+# How several validated models become one view. A lean is how far a model is above its own usual
+# up or down rate, so a model that has learnt nothing leans nowhere.
+full_lean: 0.30              # provisional: the average lean that counts as strength 1
+neutral_below: 0.03          # provisional
+
+validation:
+  train_days: 60             # provisional: trading days before the first test
+  test_days: 10              # provisional: then train again on everything before
+  holdout_share: 0.2         # provisional: the last days, used once at the end
+  inner_blocks: 3            # provisional: parts of the training days used for calibration
+  min_test_samples: 500      # provisional: fewer predictions prove nothing
+  min_test_blocks: 8         # provisional: separate stretches of test days, each longer than the
+                             # time a prediction looks ahead
+  min_holdout_samples: 150   # provisional
+  min_winning_folds: 0.6     # provisional: share of test periods in which the model must be better
+  simulations: 2000
+  block_days: 5              # provisional: days resampled together
+  confidence: 0.95
+  bins: 5                    # provisional: groups of predictions compared with what happened
+  max_calibration_error: 0.05   # provisional: average gap between predicted and actual share
+  max_holdout_error: 0.10       # provisional: wider, because the holdout is short
+  seed: 17

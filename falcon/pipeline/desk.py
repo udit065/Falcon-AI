@@ -48,6 +48,7 @@ from falcon.pipeline.demo import DemoMarket
 from falcon.pipeline.memo import Memo
 from falcon.pipeline.scan import Scanner
 from falcon.pipeline.store import ScanStore, review_key, signal_id
+from falcon.probability import ProbabilityEngine
 from falcon.risk import PortfolioRiskManager, RiskStore, rupees
 from falcon.strikes import SELECTOR
 from falcon.traps import DETECTOR
@@ -70,7 +71,9 @@ class Desk:
         self._account = RiskStore(engine)
         self.store = PaperStore(engine)
         self._signals = ScanStore(engine)
-        self._decider = DecisionEngine(SELECTOR, DETECTOR, risk=AccountGate(engine, data))
+        self._decider = DecisionEngine(
+            SELECTOR, DETECTOR, risk=AccountGate(engine, data), probability=ProbabilityEngine()
+        )
         self.scanner = Scanner(data, universe, engines(), self._decider, self._signals, load())
         self.paper = PaperEngine(
             self.store, data, universe, self._risk, self._account.account, load_paper(),
