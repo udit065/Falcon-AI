@@ -44,13 +44,13 @@ STOP_AT = time(15, 46)
 
 
 class App:
-    def __init__(self) -> None:
+    def __init__(self, live: bool = False) -> None:
         self.config = load()
         self.engine = make_engine()
         create_all(self.engine)
         self.log = QualityLog(session_factory(self.engine))
         self.store = Store(self.engine, self.config, self.log)
-        self.client = UpstoxClient(self.config, self.log)
+        self.client = UpstoxClient(self.config, self.log, live=live)
         self.history = History(self.client, self.store, self.config, self.log)
 
     def close(self) -> None:
@@ -229,7 +229,7 @@ def main(arguments: list[str] | None = None) -> int:
     options = parser.parse_args(arguments)
     load_env()
     assert_paper_only()
-    app = App()
+    app = App(live=options.command == "live")
     try:
         if options.command == "check":
             return check(app)

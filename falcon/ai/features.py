@@ -22,7 +22,7 @@ from falcon.core.clock import IST, SESSION_OPEN, bar_close
 VERSION = 1  # Raise it when a feature changes its meaning; older models then stop being used.
 DAILY = 61
 INTRADAY = 25 * 11  # today and the ten days before
-_SPLIT = 0.35  # A daily move beyond this is more likely an unadjusted split than a price move.
+_SPLIT = 0.35  # An overnight move beyond this is probably an unadjusted split.
 _MAX_GAP = timedelta(days=6)  # A weekend with holidays around it.
 
 PRICE_FEATURES = (
@@ -108,7 +108,8 @@ def features(daily: Bars, bars: Bars, as_of: datetime) -> Seen | None:
     moves = np.diff(np.log(close))
     usual = float(moves[-20:].std())
     gap = math.log(now.open[0] / close[-1])
-    if usual < 1e-5 or np.abs(moves).max() > _SPLIT or abs(gap) > _SPLIT:
+    gaps = np.log(past.open[1:] / close[:-1])
+    if usual < 1e-5 or np.abs(gaps).max() > _SPLIT or abs(gap) > _SPLIT:
         return None
 
     def move(sessions: int) -> float:

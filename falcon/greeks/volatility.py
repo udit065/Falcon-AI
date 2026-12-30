@@ -19,8 +19,9 @@ def historical_volatility(
 ) -> float | None:
     """Annualised close-to-close volatility of the last `days` returns.
 
-    None when candles are too few, too old or have a gap over a week, or when a
-    move looks like a split that was not adjusted.
+    None when candles are too few, too old or have a gap over a week, or when an
+    overnight move looks like a split that was not adjusted. A large move during the session
+    is real, and counts.
     """
     by_day = {c.start.astimezone(IST).date(): c for c in daily}  # a repeated bar counts once
     bars = [by_day[d] for d in sorted(by_day)][-(days + 1) :]
@@ -30,7 +31,7 @@ def historical_volatility(
     if any(b.start - a.start > MAX_CANDLE_GAP for a, b in pairs):
         return None
     returns = [math.log(b.close / a.close) for a, b in pairs]
-    if max(abs(r) for r in returns) > max_daily_move:
+    if max(abs(math.log(b.open / a.close)) for a, b in pairs) > max_daily_move:
         return None
     return stdev(returns) * math.sqrt(TRADING_DAYS)
 

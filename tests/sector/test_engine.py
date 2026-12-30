@@ -131,7 +131,7 @@ def test_missing_data_is_unknown():
 
 
 def test_split_is_a_conflict_and_does_not_touch_the_others():
-    m = market(edit={"NSE_EQ|AAA": lambda c: compound(c, -5, np.log(0.5))})
+    m = overnight(market(edit={"NSE_EQ|AAA": lambda c: compound(c, -5, np.log(0.5))}))
     assert run(m).status is DataStatus.CONFLICTING
     e = run(m, "BBB")
     assert e.status is DataStatus.VALID and e.metrics["stocks_ranked"] == 3
@@ -145,6 +145,28 @@ class Edited(Market):
 
     def candles(self, key, timeframe, as_of, limit):
         return self.change(key, timeframe, list(super().candles(key, timeframe, as_of, limit)))
+
+
+def overnight(source):
+    """The same closes, but a fall of a quarter or more is there from the opening on."""
+
+    def change(key, tf, bars):
+        return [bar(b.start, tf, b.close, b.close) if b.close < b.open * 0.75 else b for b in bars]
+
+    return Edited(source, change)
+
+
+def test_a_crash_during_the_session_is_not_a_split():
+    """As PB Fintech on 24 September 2026: 10% lower at the opening, 36% at the close."""
+    m = market(edit={"NSE_EQ|AAA": lambda c: compound(c, -5, np.log(0.64))})
+
+    def change(key, tf, bars):
+        return [
+            bar(b.start, tf, b.open * 0.9, b.close) if b.close < b.open * 0.75 else b for b in bars
+        ]
+
+    assert run(Edited(m, change)).status is DataStatus.VALID
+    assert run(overnight(m)).status is DataStatus.CONFLICTING
 
 
 def test_stale_and_duplicate_candles():

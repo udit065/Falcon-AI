@@ -41,9 +41,10 @@ def build(
                     closes = daily.close[later : later + task.horizon]
                     if len(closes) < task.horizon or not task.applies(seen):
                         continue
-                    path = np.diff(np.log(np.concatenate([[seen.price], closes])))
+                    before = daily.close[later - 1 : later + task.horizon - 1]
+                    gaps = np.log(daily.open[later : later + task.horizon] / before)
                     x = np.array([seen[name] for name in task.features])
-                    if np.abs(path).max() > _SPLIT or not np.isfinite(x).all():
+                    if np.abs(gaps).max() > _SPLIT or not np.isfinite(x).all():
                         continue
                     known = int(daily.day[later + task.horizon - 1])
                     rows[task.name].append((day.toordinal(), known, task.label(seen, closes), x))

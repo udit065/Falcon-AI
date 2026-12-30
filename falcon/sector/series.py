@@ -33,6 +33,7 @@ class Series:
     days: tuple[date, ...]
     closes: np.ndarray
     end: datetime
+    opens: np.ndarray | None = None  # A basket has none.
 
     def __len__(self) -> int:
         return len(self.days)
@@ -52,6 +53,7 @@ class Series:
 
 def load(data: MarketData, key: str, as_of: datetime, limit: int) -> Series | Problem:
     prices: dict[date, float] = {}
+    opens: dict[date, float] = {}
     end: datetime | None = None
     for candle in data.candles(key, Timeframe.D1, as_of, limit):
         day = candle.start.astimezone(IST).date()  # Some sources stamp daily bars at midnight.
@@ -60,9 +62,11 @@ def load(data: MarketData, key: str, as_of: datetime, limit: int) -> Series | Pr
             continue
         if prices.setdefault(day, candle.close) != candle.close:
             return Problem(DataStatus.CONFLICTING, f"{key}: two different bars for {day:%d %b}")
+        opens[day] = candle.open
         end = max(end or closed, closed)
     newest = max(prices, default=None)
     recent: dict[datetime, float] = {}
+    first: dict[datetime, float] = {}
     for candle in data.candles(key, Timeframe.M15, as_of, _RECENT_BARS):
         local = candle.start.astimezone(IST)
         inside = SESSION_OPEN <= local.time() < SESSION_CLOSE
@@ -72,13 +76,16 @@ def load(data: MarketData, key: str, as_of: datetime, limit: int) -> Series | Pr
             continue
         if recent.setdefault(local, candle.close) != candle.close:
             return Problem(DataStatus.CONFLICTING, f"{key}: two bars for {local:%d %b %H:%M}")
+        first[local] = candle.open
     for start in sorted(recent):
         prices[start.date()] = recent[start]
+        opens.setdefault(start.date(), first[start])
         end = bar_close(start, Timeframe.M15)
     if end is None:
         return Problem(DataStatus.UNKNOWN, f"{key}: no candles")
     days = tuple(sorted(prices))
-    return Series(key, days, np.array([prices[d] for d in days]), end)
+    closes, starts = (np.array([found[d] for d in days]) for found in (prices, opens))
+    return Series(key, days, closes, end, starts)
 
 
 def clock_problem(
@@ -126,12 +133,19 @@ def lag_problem(series: Series, benchmark: Series, max_lag_minutes: int) -> Prob
 
 
 def jump_problem(series: Series, max_move_pct: float) -> Problem | None:
-    moves = np.abs(series.closes[1:] / series.closes[:-1] - 1) * 100
+    """Whether a day opened too far from the last close.
+
+    A split or bonus takes effect overnight. A fall during the session is a real one, such as
+    PB Fintech's 36% on 24 September 2026, which opened only 10% lower.
+    """
+    if series.opens is None:
+        return None
+    moves = np.abs(series.opens[1:] / series.closes[:-1] - 1) * 100
     if moves.size and moves.max() > max_move_pct:
         day = series.days[int(moves.argmax()) + 1]
         return Problem(
             DataStatus.CONFLICTING,
-            f"{series.name}: moved {moves.max():.0f}% on {day:%d %b}, "
+            f"{series.name}: opened {moves.max():.0f}% away from the last close on {day:%d %b}, "
             "probably an unadjusted split or bonus",
         )
     return None
