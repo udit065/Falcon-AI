@@ -55,7 +55,7 @@ def test_a_correction_by_the_exchange_is_kept_and_logged(box):
     ("start", "issue"),
     [
         (ist(MON, 9, 0), "OUTSIDE_SESSION"),
-        (ist(MON, 15, 30), "OUTSIDE_SESSION"),
+        (ist(MON, 16, 0), "OUTSIDE_SESSION"),
         (ist(MON, 10, 2), "INVALID"),
     ],
 )
@@ -66,9 +66,16 @@ def test_bars_at_impossible_times_are_refused(box, start, issue):
 
 def test_a_bar_still_forming_is_not_saved(box):
     box.clock.now = ist(MON, 10, 4, 59)
-    assert box.store.save_candles(KEY, [bar(ist(MON, 10))], HISTORY).rejected == 1
+    assert box.store.save_candles(KEY, [bar(ist(MON, 10))], HISTORY).skipped == 1
     box.clock.now = ist(MON, 10, 5)
     assert box.store.save_candles(KEY, [bar(ist(MON, 10))], HISTORY).new == 1
+
+
+def test_closing_auction_bars_are_skipped_without_an_error(box):
+    auction = [bar(ist(MON, 15, m)) for m in (25, 30, 40)]
+    saved = box.store.save_candles(KEY, auction, HISTORY)
+    assert (saved.new, saved.skipped, saved.rejected) == (1, 2, 0)
+    assert box.issues() == {}
 
 
 def test_quote_checks(box):

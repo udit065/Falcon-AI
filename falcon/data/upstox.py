@@ -42,7 +42,8 @@ CHAIN = "upstox-chain"
 FEED = "upstox-live"
 
 # Longest range per request: one month for 5-minute bars and a decade for daily bars.
-_CHUNK = {Timeframe.M5: timedelta(days=27), Timeframe.D1: timedelta(days=3650)}
+INTRADAY_SPAN = timedelta(days=27)
+_CHUNK = {Timeframe.M5: INTRADAY_SPAN, Timeframe.D1: timedelta(days=3650)}
 _UNIT = {Timeframe.M5: "minutes/5", Timeframe.D1: "days/1"}
 
 

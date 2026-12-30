@@ -72,6 +72,12 @@ def in_session(instrument_key: str, moment: datetime) -> bool:
     return opening <= local < last_trade_time(instrument_key, local.date())
 
 
+def after_close(instrument_key: str, moment: datetime) -> bool:
+    """The closing auction and the post-close session, which ends at 16:00."""
+    local = moment.astimezone(IST)
+    return last_trade_time(instrument_key, local.date()) <= local < at(local.date(), time(16))
+
+
 def slot(moment: datetime) -> datetime:
     """Start of the five-minute bar that contains this moment."""
     local = moment.astimezone(IST)
