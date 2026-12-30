@@ -1,0 +1,45 @@
+# Module 21, portfolio risk. The owner set the capital on 29 December 2026 and left the other
+# limits to be chosen. The document names these controls but gives no numbers, so everything
+# marked provisional is a starting value that has not been tested on real data.
+#
+# Percentages are of the capital, or of what is left of it after losses. Profits do not raise
+# the limits.
+
+capital: 5000000                # rupees, set by the owner: 50 lakh of paper money
+
+risk_per_trade_pct: 1.0         # provisional: Rs 50,000 lost if the stop is hit
+max_daily_loss_pct: 2.0         # provisional: Rs 1 lakh, then no new trades that day
+max_open_positions: 5           # provisional
+max_drawdown_pct: 10.0          # provisional: this far below the peak, no new trades until `resume`
+min_risk_reward: 1.5            # provisional: target 2 against the stop, same as config/decision.yaml
+
+max_open_risk_pct: 5.0          # provisional: lost if every stop is hit
+max_premium_deployed_pct: 20.0  # provisional: the most that can be lost if every option expires worthless
+max_stock_premium_pct: 5.0      # provisional: a gap can take all of it, whatever the stop says
+max_positions_per_stock: 1      # provisional
+max_sector_premium_pct: 10.0    # provisional
+max_correlated_premium_pct: 10.0  # provisional: the new trade plus the positions that move with it
+stop_slippage_pct: 2.0          # provisional: the stop fills this much lower, charges included
+
+# Two positions are correlated when their stocks' daily moves are, after turning PE around.
+correlation: 0.7                # provisional
+correlation_sessions: 60        # provisional
+min_correlation_sessions: 40    # provisional: with fewer, the pair is treated as correlated
+max_daily_move_pct: 25          # provisional: a larger move is probably an unadjusted split
+
+max_quote_age_minutes: 15       # provisional: older prices make the account's value UNKNOWN
+rate: 0.061                     # provisional: same as config/greeks.yaml
+
+# No scenario may cost more than this. `spot_pct` moves every stock the same way, `against_pct`
+# moves each stock against its own position, `iv_pct` changes IV by that share of itself and
+# `days` lets time pass.
+max_stress_loss_pct: 15.0       # provisional
+scenarios:                      # provisional
+  market_down_5: {spot_pct: -5}
+  market_up_5: {spot_pct: 5}
+  gap_against_5: {against_pct: 5}
+  gap_against_10: {against_pct: 10}
+  iv_crush_30: {iv_pct: -30}
+  iv_spike_30_market_down_5: {spot_pct: -5, iv_pct: 30}
+  three_flat_days: {days: 3}
+  gap_against_5_iv_crush_weekend: {against_pct: 5, iv_pct: -30, days: 3}

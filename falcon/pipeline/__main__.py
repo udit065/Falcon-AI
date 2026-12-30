@@ -3,6 +3,9 @@
     python -m falcon.pipeline scan                 every stock in the stored list
     python -m falcon.pipeline scan RELIANCE TCS    only these
     python -m falcon.pipeline scan --demo          made-up stocks, no token or data needed
+    python -m falcon.pipeline account              the paper account and its risk
+    python -m falcon.pipeline halt "why"           emergency stop: no new trades
+    python -m falcon.pipeline resume "why"         end the emergency stop
 
 It reads what `falcon.universe refresh` and `falcon.data` have stored. Scanning again within
 the same five minutes replaces that scan.
@@ -26,7 +29,7 @@ from falcon.core.safety import assert_paper_only
 from falcon.data.config import load as load_data_config
 from falcon.data.market import DbMarketData
 from falcon.decision import DecisionEngine
-from falcon.pipeline import workers
+from falcon.pipeline import account, workers
 from falcon.pipeline.config import load
 from falcon.pipeline.demo import DemoMarket
 from falcon.pipeline.scan import Row, Scanner, ScanResult, scan_time
@@ -94,6 +97,19 @@ def _progress(done: int, total: int) -> None:
         print(f"{done} of {total} stocks", file=sys.stderr)
 
 
+def _account(options: argparse.Namespace) -> int:
+    engine = make_engine()
+    try:
+        create_all(engine)
+        if options.command == "halt":
+            return account.halt(engine, now(), options.reason)
+        if options.command == "resume":
+            return account.resume(engine, now(), options.reason, options.accept_drawdown)
+        return account.show(engine, now())
+    finally:
+        engine.dispose()
+
+
 def main(arguments: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m falcon.pipeline")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -102,10 +118,20 @@ def main(arguments: list[str] | None = None) -> int:
     scan.add_argument("--at", type=_moment, help="a past time, such as 2026-12-28T11:00 (IST)")
     scan.add_argument("--top", type=int, default=25, help="lines to show; 0 shows all")
     scan.add_argument("--demo", action="store_true", help="made-up stocks, nothing is kept")
+    commands.add_parser("account")
+    commands.add_parser("halt").add_argument("reason")
+    resume = commands.add_parser("resume")
+    resume.add_argument("reason")
+    resume.add_argument(
+        "--accept-drawdown", action="store_true",
+        help="go on after the drawdown limit: the peak is measured afresh from now",
+    )  # fmt: skip
     options = parser.parse_args(arguments)
     load_env()
     assert_paper_only()
     logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(levelname)s %(message)s")
+    if options.command != "scan":
+        return _account(options)
     if options.at and options.at > now():
         parser.error("--at is in the future.")
 
@@ -136,7 +162,7 @@ def main(arguments: list[str] | None = None) -> int:
                 return 2
             stocks = [s for s in stocks if s.symbol in options.symbols]
         config = load()
-        decider = DecisionEngine(SELECTOR, DETECTOR)
+        decider = DecisionEngine(SELECTOR, DETECTOR, risk=account.AccountGate(engine, data))
         scanner = Scanner(data, universe, engines(), decider, ScanStore(engine), config)
         size = 1 if options.demo else workers.count(config.workers, len(stocks))
         if size == 1:
