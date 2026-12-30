@@ -16,16 +16,23 @@ from falcon.core.clock import IST, now
 from falcon.core.db import (
     CandleRow,
     DataQualityLog,
+    EntryRow,
     EquityRow,
     EvidenceRow,
     FillRow,
     HaltRow,
+    ModelRow,
     PositionRow,
-    QuoteRow,
     SignalRow,
     UniverseMember,
     session_factory,
 )
+from falcon.data.config import load as load_data
+from falcon.data.market import DbMarketData
+from falcon.learning.config import load as load_learning
+from falcon.learning.review import Report, review
+from falcon.learning.trades import lessons, signals
+from falcon.paper import load as load_paper
 
 SYNTHETIC = "synthetic"  # the source that falcon.testing gives its made-up prices
 SCANS = "scan|%"  # the scanner's dedupe keys
@@ -56,6 +63,7 @@ class Position:
     """One paper trade. Money is in rupees, after costs."""
 
     symbol: str
+    contract: str
     option_type: str
     expiry: date
     opened_at: datetime
@@ -66,15 +74,38 @@ class Position:
     stop_loss: float
     realised: float
     """From the part already sold."""
-    last_price: float | None
-    last_price_at: datetime | None
+    last_price: float
+    last_price_at: datetime
+    targets_hit: int
     exit_reason: str | None
 
     @property
-    def unrealised(self) -> float | None:
-        if self.last_price is None:
-            return None
+    def unrealised(self) -> float:
         return (self.last_price - self.entry_price) * self.quantity_open
+
+
+@dataclass(frozen=True)
+class Entry:
+    """What paper trading did with one BUY signal."""
+
+    symbol: str
+    decision: str
+    signalled_at: datetime
+    outcome: str
+    reason: str
+
+
+@dataclass(frozen=True)
+class Model:
+    """A trained model, with the first reason why it may not be used, if there is one."""
+
+    id: str
+    purpose: str
+    about: str
+    learnt_until: datetime
+    samples: int
+    against: str | None
+    approved: bool
 
 
 @dataclass(frozen=True)
@@ -235,18 +266,11 @@ class Reader:
                 select(PositionRow).order_by(PositionRow.opened_at.desc())
             ).all():
                 sold = [f for f in fills[row.id] if f.side == "CLOSE"]
-                quote = None
-                if row.quantity_open:
-                    # What it could be sold for: the bid, or the last trade without one.
-                    quote = session.scalar(
-                        select(QuoteRow)
-                        .where(QuoteRow.instrument_key == row.instrument_key)
-                        .order_by(QuoteRow.data_ts.desc())
-                        .limit(1)
-                    )
+                state = row.state  # what paper trading itself last knew about the position
                 out.append(
                     Position(
                         row.symbol,
+                        state["plan"]["contract"]["trading_symbol"],
                         row.option_type,
                         row.expiry,
                         row.opened_at,
@@ -257,9 +281,48 @@ class Reader:
                         row.stop_loss,
                         realised=sum(f.quantity * (f.price - row.entry_price) for f in sold)
                         - sum(f.costs for f in fills[row.id]),
-                        last_price=(quote.bid or quote.ltp) if quote else None,
-                        last_price_at=quote.data_ts if quote else None,
-                        exit_reason=sold[-1].reason if sold else None,
+                        last_price=state["last_bid"],
+                        last_price_at=datetime.fromisoformat(state["last_bid_at"]),
+                        targets_hit=state["targets_hit"],
+                        exit_reason=", ".join(dict.fromkeys(f.reason for f in sold)) or None,
                     )  # fmt: skip
                 )
             return out
+
+    def entries(self, limit: int = 30) -> list[Entry]:
+        """BUY signals and what became of them, newest first."""
+        with self._sessions() as session:
+            rows = session.execute(
+                select(SignalRow, EntryRow)
+                .join(EntryRow, EntryRow.signal_id == SignalRow.id)
+                .order_by(SignalRow.as_of.desc(), SignalRow.symbol)
+                .limit(limit)
+            )
+            return [Entry(s.symbol, s.decision, s.as_of, e.outcome, e.reason) for s, e in rows]
+
+    def models(self) -> list[Model]:
+        """Every trained model, newest first."""
+        with self._sessions() as session:
+            out = []
+            for row in session.scalars(select(ModelRow).order_by(ModelRow.trained_at.desc())):
+                report = row.metrics["report"]
+                against = report["against"]
+                out.append(
+                    Model(
+                        row.id,
+                        row.purpose,
+                        report["about"],
+                        row.train_until,
+                        report["samples"],
+                        against[0] if against else None,
+                        row.approved_at is not None,
+                    )
+                )
+            return out
+
+    def learned(self, at: datetime, prices: bool = True) -> Report:
+        """The learning report. `prices`: also look at what happened after each exit."""
+        data = DbMarketData(self._engine, load_data()) if prices else None
+        settings = load_learning()
+        found = lessons(self._engine, at, settings, load_paper(), data)
+        return review(found, signals(self._engine), at, settings)

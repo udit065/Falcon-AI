@@ -5,15 +5,23 @@ from pathlib import Path
 import pytest
 
 from falcon.core.db import create_all, make_engine
+from falcon.core.registry import engines
 from falcon.dashboard import __main__ as launcher
 from falcon.dashboard import demo
 from falcon.dashboard.read import Reader, made_up
+from falcon.decision import DecisionEngine
+from falcon.pipeline.config import load
+from falcon.pipeline.scan import Scanner
+from falcon.pipeline.store import ScanStore
+from falcon.strikes import SELECTOR
 from falcon.testing import FakeMarket
+from falcon.traps import DETECTOR
 
 APP = str(Path(launcher.__file__).with_name("app.py"))
 PAGES = (
     "overview", "scanner", "best", "stock", "smc", "option_chain", "futures", "sector_page",
-    "trades", "risk_page", "later", "health",
+    "investors", "results", "announcements", "world", "ai", "trades", "risk_page", "learning",
+    "health",
 )  # fmt: skip
 
 
@@ -22,12 +30,27 @@ def stored(tmp_path_factory):
     path = tmp_path_factory.mktemp("demo") / "demo.sqlite"
     market = demo.Market(
         [
-            FakeMarket("DEMOUP", trend=0.004, oi_growth=0.03, seed=1),
+            FakeMarket("DEMOSTEEL", trend=0.004, oi_growth=0.03, seed=1),
             FakeMarket("DEMONODATA", missing=frozenset({"candles", "quote", "chain"})),
         ]
     )
     demo.build(path, market)
     return f"sqlite:///{path}"
+
+
+@pytest.fixture(scope="module")
+def bare(tmp_path_factory):
+    """A scan without anything from outside, without trades and without models."""
+    url = f"sqlite:///{tmp_path_factory.mktemp('bare') / 'bare.sqlite'}"
+    engine = make_engine(url)
+    create_all(engine)
+    market = FakeMarket("DEMOSTEEL", days=30)
+    scanner = Scanner(
+        market, market, engines(), DecisionEngine(SELECTOR, DETECTOR), ScanStore(engine), load()
+    )
+    scanner.run(market.end, [market.stock])
+    engine.dispose()
+    return url
 
 
 def run_page(name):
@@ -55,6 +78,30 @@ def test_every_page_opens(testing, stored, monkeypatch, page):
     shown = testing.from_function(run_page, args=(page,), default_timeout=30).run()
     assert not shown.exception
     assert shown.title
+
+
+def test_the_new_pages_show_what_was_stored(testing, stored, monkeypatch):
+    monkeypatch.setenv(launcher.DATABASE, stored)
+    for page, titles in {
+        "investors": {"By stock"}, "results": {"Newest results"}, "ai": {"Trained models"},
+        "announcements": {"Last days"}, "world": {"Foreign markets", "World events"},
+        "trades": {"Open now", "Trade journal"}, "learning": {"Suggestions", "How trades ended"},
+    }.items():  # fmt: skip
+        shown = testing.from_function(run_page, args=(page,), default_timeout=30).run()
+        assert titles <= {x.value for x in shown.subheader}, page
+        assert shown.dataframe, page
+
+
+def test_without_answers_from_outside_the_pages_say_unknown(testing, bare, monkeypatch):
+    """As in the real database before the Upstox token is in."""
+    monkeypatch.setenv(launcher.DATABASE, bare)
+    for page in ("investors", "results", "announcements", "world", "ai"):
+        shown = testing.from_function(run_page, args=(page,), default_timeout=30).run()
+        assert not shown.exception, page
+        assert any("UNKNOWN" in x.value for x in shown.info), page
+    for page in ("trades", "learning", "risk_page"):
+        shown = testing.from_function(run_page, args=(page,), default_timeout=30).run()
+        assert not shown.exception and shown.info, page
 
 
 def test_a_stock_without_data_opens(testing, stored, monkeypatch):
@@ -89,9 +136,9 @@ def test_without_a_scan_the_app_says_so(testing, tmp_path, monkeypatch):
 def test_the_demonstration_is_marked_as_made_up_in_its_own_data(stored):
     engine = make_engine(stored)
     scan = Reader(engine).scan()
-    assert {s.symbol for s in scan.signals} == {"DEMOUP", "DEMONODATA"}
+    assert {s.symbol for s in scan.signals} == {"DEMOSTEEL", "DEMONODATA"}
     assert made_up(scan.signals)
-    assert len(Reader(engine).prices("DEMOUP", scan.as_of)) > 300
+    assert len(Reader(engine).prices("DEMOSTEEL", scan.as_of)) > 300
     engine.dispose()
 
 

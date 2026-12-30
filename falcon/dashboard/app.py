@@ -18,9 +18,10 @@ from falcon.contracts import Bias, Decision, Signal
 from falcon.core.clock import now as clock_now
 from falcon.core.config import load_env, secret
 from falcon.core.db import make_engine
-from falcon.core.safety import LIVE_TRADING, assert_paper_only
-from falcon.dashboard import views
+from falcon.core.safety import LIVE_TRADING, SafetyViolation, assert_paper_only
+from falcon.dashboard import outside, views
 from falcon.dashboard.read import Reader, Scan, made_up
+from falcon.learning import Report
 
 DATABASE = "FALCON_DASHBOARD_DATABASE"  # set by the launcher for the demonstration only
 CALL, PUT = "#257de0", "#f47230"  # calls and puts keep these colours on every chart
@@ -47,6 +48,7 @@ NUMBERS = {
             "Entry", "Entry up to", "Stop", "Target 1", "From", "To", "Price now", "CE price",
             "PE price", "Price change %", "OI change %", "Volume (x usual)", "Basis %",
             "Rollover %", "Against NIFTY, long %", "Against NIFTY, recent %",
+            "Change in quarter", "Average R", "Best R while held",
         )
     },
     **{
@@ -54,8 +56,29 @@ NUMBERS = {
         for name in (
             "CE OI", "CE OI today", "CE volume", "PE OI", "PE OI today", "PE volume",
             "Profit or loss", "Already booked", "Effect on the account",
+            "Average result, one lot", "Quantity", "Examples", "Past cases",
         )
     },
+    **{
+        name: st.column_config.NumberColumn(name, format="%.1f")
+        for name in (
+            "Institutions own %", "Promoters own %", "Promoter shares pledged %",
+            "Big deals, net ₹ crore", "Sales growth %", "Profit growth %", "Profit margin %",
+            "Share price since %", "Days held",
+        )
+    },
+    **{
+        name: st.column_config.NumberColumn(name, format="%.0f%%")
+        for name in (
+            "Reaches target 1 %", "Reaches target 2 %", "Hits the stop %", "Won %",
+            "False signals %",
+        )
+    },
+    **{
+        name: st.column_config.TextColumn(name, width="large")
+        for name in ("Headline", "What the models say", "Note", "Test")
+    },
+    "Link": st.column_config.LinkColumn("Link", display_text="Open"),
     "CE IV %": st.column_config.NumberColumn("CE IV %", format="%.1f"),
     "PE IV %": st.column_config.NumberColumn("PE IV %", format="%.1f"),
 }  # fmt: skip
@@ -238,10 +261,11 @@ def idea(signal: Signal, moment: datetime, short: bool = False, opened: bool = F
             st.markdown(
                 f"Chance of target 1: **{chance.target1:.0%}**, "
                 f"target 2: **{chance.target2:.0%}**, "
-                f"stop: **{chance.stop_loss:.0%}** (from {chance.sample_size} past cases)."
+                f"stop: **{chance.stop_loss:.0%}** (from {chance.sample_size} past cases). "
+                f"Average result for one lot: **{views.rupees(chance.expected_pnl_per_lot)}**."
             )
         else:
-            st.markdown("Chance of reaching the targets: **UNKNOWN**, not tested yet.")
+            st.markdown("Chance of reaching the targets: **UNKNOWN**, no tested model yet.")
 
 
 def best(found: Scan) -> None:
@@ -410,7 +434,11 @@ def trades(found: Scan | None) -> None:
     st.caption("Practice trades with pretend money. Falcon never places a real order.")
     positions = [] if found is None else reader().positions()
     if not positions:
-        st.info("There are no paper trades yet. This page fills in when paper trading is built.")
+        st.info(
+            "There are no paper trades yet. They start by themselves when a scan finds a BUY "
+            "while `python -m falcon.pipeline trade` is running."
+        )
+        refused()
         return
     result = views.performance(positions)
     boxes = st.columns(4)
@@ -424,17 +452,26 @@ def trades(found: Scan | None) -> None:
     )  # fmt: skip
     st.subheader("Open now")
     table(views.open_trades(positions), "No open positions.")
+    refused()
     st.subheader("HOLD and EXIT updates")
     updates = reader().decided((Decision.HOLD, Decision.EXIT), now() - timedelta(days=1))
     if not updates:
         st.info("No updates in the last day.")
-    for signal in updates[::-1][:10]:
+    newest = {signal.symbol: signal for signal in updates}  # they come oldest first
+    for signal in sorted(newest.values(), key=lambda s: s.as_of, reverse=True):
         st.markdown(
             f"{badge(signal.decision)} **{_plain(signal.symbol)}**, "
             f"{views.when(signal.as_of)}: {_plain(signal.reasons[0])}"
         )
     st.subheader("Trade journal")
     table(views.journal(positions), "No closed trades yet.")
+
+
+def refused() -> None:
+    skipped = views.entries(reader().entries() if reader().ready() else ())
+    if not skipped.empty:
+        st.subheader("BUY signals without a trade")
+        table(skipped, "")
 
 
 def risk_page(found: Scan | None) -> None:
@@ -448,7 +485,7 @@ def risk_page(found: Scan | None) -> None:
         st.error(f"**Emergency stop is ON:** no new trades. Reason: {_plain(why)}", icon="⛔")
     risk = reader().risk()
     if risk is None:
-        st.info("The account has not been checked yet. This page fills in with paper trading.")
+        st.info("The account has not been checked yet. This page fills in when trades start.")
         return
     st.caption(f"Checked {views.when(risk.as_of)}.")
     boxes = st.columns(4)
@@ -471,11 +508,196 @@ def risk_page(found: Scan | None) -> None:
         table(views.scenarios(risk), "No scenario could be worked out.")
 
 
-def later(found: Scan | None) -> None:
-    st.title("Not built yet")
-    st.caption("These parts of the plan have no data yet, so Falcon shows nothing for them.")
-    for name, text in views.NOT_BUILT.items():
-        st.markdown(f"**{name}**  \n{text}")
+def investors(found: Scan) -> None:
+    st.title("Big investors")
+    st.caption(
+        "What foreign funds (FIIs), Indian funds (DIIs) and companies' owners disclosed. "
+        "Most of it is published a day or more later."
+    )
+    if unread(found, "institutional"):
+        return
+    flows = outside.flows(found.signals)
+    boxes = st.columns(4)
+    for box, name, label in (
+        (boxes[0], "fii_cash", "FIIs"), (boxes[1], "dii_cash", "DIIs"),
+    ):  # fmt: skip
+        net = flows[name].get("net_crore")
+        if net is None:
+            box.metric(label, views.UNKNOWN, help=flows[name]["why"])
+            continue
+        verb = "bought" if net >= 0 else "sold"
+        box.metric(
+            f"{label} {verb}, {flows[name]['sessions']} days",
+            f"₹{abs(net):,.0f} cr",
+            help="Shares, in crore rupees. Net of buying and selling, whole market.",
+        )
+    for box, name, label in (
+        (boxes[2], "fii_futures", "FII stock futures"),
+        (boxes[3], "fii_index_futures", "FII index futures"),
+    ):
+        share = flows[name].get("long_pct")
+        if share is None:
+            box.metric(label, views.UNKNOWN, help=flows[name]["why"])
+        else:
+            box.metric(
+                f"{label} betting on a rise", f"{share:.0f}%",
+                f"{flows[name]['change_points']:+.1f} points",
+            )  # fmt: skip
+    st.subheader("By stock")
+    table(outside.holdings(found.signals), "No stock could be read.")
+    st.caption(
+        "The view mixes the whole market's buying with what is known about the stock itself. "
+        "The last column is only a guess: nobody disclosed it, and it does not count in the score."
+    )
+
+
+def results(found: Scan) -> None:
+    st.title("Results calendar")
+    st.subheader("Coming up")
+    table(outside.due(found.signals), "No results date is known, and no deadline is near.")
+    st.caption("Upstox does not give the dates of results, so mostly only the deadline is known.")
+    st.subheader("Newest results")
+    frame = outside.results(found.signals)
+    if frame.empty:
+        unread(found, "fundamentals")
+    else:
+        table(frame, "")
+        st.caption("Growth is against the same quarter a year before.")
+
+
+def announcements(found: Scan) -> None:
+    st.title("Company announcements")
+    st.subheader("Coming up")
+    table(
+        outside.upcoming(found.signals),
+        "No coming event is stored. That does not prove that there is none.",
+    )
+    st.subheader("Last days")
+    recent = outside.announced(found.signals)
+    if recent.empty:
+        unread(found, "events") or st.info("No company event was found.")
+    else:
+        table(recent, "")
+        st.caption(
+            "Unverified means that only a headline says so. It counts half, and only after the "
+            "price moved the same way."
+        )
+
+
+def world(found: Scan) -> None:
+    st.title("World news and markets")
+    left, right = st.columns([3, 2])
+    with left:
+        st.subheader("Foreign markets")
+        markets = outside.world_markets(found.signals)
+        if markets.empty:
+            unread(found, "global_markets")
+        else:
+            table(markets, "")
+    with right:
+        st.subheader("Interest rates and inflation")
+        rates, missing = outside.policy(found.signals)
+        for name, value in rates.items():
+            st.markdown(f"{name}: **{value}**")
+        if missing:
+            with st.expander("Not known"):
+                bullets(missing, 20)
+    st.subheader("World events")
+    events, news = outside.world_news(found.signals), outside.company_news(found.signals)
+    if events.empty and news.empty and unread(found, "news"):
+        return
+    table(events, "No fresh world event that matters for these stocks was found.")
+    st.subheader("News about the scanned stocks")
+    table(news, "No fresh company news was found.")
+    st.caption(
+        "Falcon sorts headlines by the words in them and can misread one. Open the link before "
+        "you rely on it."
+    )
+
+
+def unread(found: Scan, engine: str) -> bool:
+    """Says why a part could not be read for any stock. False when it could."""
+    why = outside.problem(found.signals, engine)
+    if why:
+        st.info(f"**UNKNOWN.** {_plain(why)}")
+    return bool(why)
+
+
+def ai(found: Scan | None) -> None:
+    st.title("AI and chances")
+    st.caption(
+        "A model is used only after it passed tests on days it had not seen, and after you "
+        "approved it. Until then the answer is UNKNOWN."
+    )
+    signals = found.signals if found else ()
+    st.subheader("Chance of reaching the targets")
+    table(
+        outside.chances(signals),
+        "UNKNOWN. There is no tested probability model yet, or no option setup in this scan.",
+    )
+    st.subheader("What the AI models expect")
+    expected = outside.predictions(signals)
+    if expected.empty:
+        st.info(f"**UNKNOWN.** {_plain(outside.problem(signals, 'ai') or '')}")
+    else:
+        table(expected, "")
+    st.subheader("Trained models")
+    table(
+        outside.models(reader().models() if found else ()),
+        "No model is trained yet. Training needs months of stored real prices.",
+    )
+
+
+@st.cache_data(ttl=600, show_spinner="Studying the closed trades")
+def report(until: datetime) -> Report | str:
+    """The learning report, or why there is none. `until` is part of the cache's key."""
+    try:
+        return reader().learned(until, prices=not demo())
+    except (ValueError, SafetyViolation) as error:
+        return str(error)
+
+
+def learning(found: Scan | None) -> None:
+    st.title("What the trades teach")
+    st.caption("Falcon studies its closed paper trades. It suggests; it never changes a rule.")
+    if found is None:
+        st.info("Nothing is stored yet.")
+        return
+    said = report(found.as_of)
+    if isinstance(said, str):
+        st.error(f"The stored trades cannot be studied: {_plain(said)}")
+        return
+    if not said.enough:
+        st.info("**Too early to conclude anything.** " + _plain(" ".join(said.against)))
+    if not said.trades:
+        return
+    o = said.overall
+    boxes = st.columns(4)
+    boxes[0].metric("Trades studied", said.trades)
+    boxes[1].metric(
+        "Average result", f"{said.summary.average_r:+.2f} R",
+        help="1 R is the money that a trade planned to risk. After charges.",
+    )  # fmt: skip
+    boxes[2].metric("Lost without reaching target 1", said.false_signals)
+    if o:
+        verdict = "Yes" if o.low > 0 else "No" if o.high < 0 else "Not clear"
+        boxes[3].metric(
+            "Is it really profitable?", verdict,
+            help=f"The true average is likely between {o.low:+.2f} R and {o.high:+.2f} R.",
+        )  # fmt: skip
+    if said.enough:
+        st.subheader("Suggestions")
+        if not said.suggestions:
+            st.info("None. No difference is clear enough to act on.")
+        for x in said.suggestions:
+            st.markdown(f"**{_plain(views.readable_label(x.subject))}**  \n{_plain(x.finding)}")
+            st.caption(_plain(x.test))
+    for title, groups in said.groups.items():
+        if groups:
+            st.subheader(title)
+            table(views.learned(groups, said.enough), "")
+    st.subheader("How trades ended")
+    table(views.endings(said.exits), "")
 
 
 def health(found: Scan | None) -> None:
@@ -561,10 +783,15 @@ PAGES = {
     "chain": page(option_chain, "Option chain", "⛓️", "chain"),
     "futures": page(futures, "Futures", "📈", "futures"),
     "sectors": page(sector_page, "Sector rotation", "🔄", "sectors"),
+    "investors": page(investors, "Big investors", "🏦", "investors"),
+    "results": page(results, "Results calendar", "📅", "results"),
+    "announcements": page(announcements, "Company announcements", "📣", "announcements"),
+    "world": page(world, "World news and markets", "🌍", "world"),
+    "ai": page(ai, "AI and chances", "🤖", "ai", needs_scan=False),
+    "learning": page(learning, "What the trades teach", "🎓", "learning", needs_scan=False),
     "trades": page(trades, "Paper trades", "📒", "trades", needs_scan=False),
     "risk": page(risk_page, "Portfolio risk", "🛡️", "risk", needs_scan=False),
     "health": page(health, "System health", "🩺", "health", needs_scan=False),
-    "later": page(later, "Not built yet", "🚧", "later", needs_scan=False),
 }
 
 
@@ -577,9 +804,17 @@ def main() -> None:
         {
             "Today": [p["overview"], p["scanner"], p["best"], p["stock"]],
             "Analysis": [p["smc"], p["chain"], p["futures"], p["sectors"]],
-            "Trades": [p["trades"], p["risk"]],
-            "System": [p["health"], p["later"]],
-        }
+            "News and companies": [
+                p["investors"],
+                p["results"],
+                p["announcements"],
+                p["world"],
+                p["ai"],
+            ],
+            "Trades": [p["trades"], p["risk"], p["learning"]],
+            "System": [p["health"]],
+        },
+        expanded=True,
     )
     with st.sidebar:
         found = scan()
