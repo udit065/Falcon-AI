@@ -19,12 +19,26 @@ pytest
 
 No token is needed for the tests. For real market data, copy `.env.example` to `.env` and add an Upstox Analytics Token, which is read-only.
 
-## Open the dashboard
+## Start everything
 
-On Windows, double-click `Open Falcon.bat`. The first time, it sets everything up. Elsewhere:
+On Windows, double-click `Open Falcon.bat` and leave its window open. The first time, it sets everything up. Elsewhere:
 
 ```
-pip install -e ".[web]"
+pip install -e ".[web,stream]"
+python -m falcon.start
+```
+
+The best time is before 8:30 in the morning; later also works, but it first has to load missing prices. It opens the dashboard, and with the tokens in `.env` it does the rest by itself:
+
+- before the market opens: the day's stock list, foreign markets and missing price history
+- in market hours: live prices, hourly news, Telegram alerts and a scan every 10 minutes (`config/start.yaml`), the first one ten minutes after live prices began
+- after 15:50: the day's final prices, a scan on closing prices, company events and results, and after 19:30 the investors' numbers
+
+Close the window to stop everything. Starting again repeats nothing that is done. The computer must stay on: an open lid and a power cable are enough, because Falcon keeps Windows awake while it works. If something stops, its last words are in `var/logs`. Do not run `falcon.data live` or `falcon.telegram run` in another window beside it. Paper trading (below) is not part of it.
+
+## Open only the dashboard
+
+```
 python -m falcon.dashboard          # add --demo to see the made-up stocks again
 ```
 
@@ -35,10 +49,10 @@ It opens in the browser and can be reached only from your own computer. Until a 
 Alerts come from the same stored signals as the dashboard. They are off until you do this once:
 
 1. In Telegram, write to **@BotFather**, send `/newbot`, and put the token it gives you in `.env` as `TELEGRAM_BOT_TOKEN`.
-2. Send your new bot any message, then run `python -m falcon.telegram chat-id` and put the line it prints in `.env`.
+2. Send your new bot any message, then double-click `Open Falcon.bat`. It asks whether the chat it found is yours and fills in `TELEGRAM_CHAT_ID`. (`python -m falcon.telegram chat-id` only shows it.)
 3. Run `python -m falcon.telegram test`. A message arrives.
 
-`python -m falcon.telegram run` then sends new alerts while it is open. `preview` shows what an alert looks like and sends nothing. BUY and EXIT are sent; setups on watch only with `include_watch` in `config/telegram.yaml`.
+`python -m falcon.telegram run` then sends new alerts while it is open. `preview` shows what an alert looks like and sends nothing. Each BUY and EXIT is a message of its own. The new setups on watch from one scan come together in one message, once a day for each option; `include_watch` in `config/telegram.yaml` turns them off.
 
 ## Scan the market
 

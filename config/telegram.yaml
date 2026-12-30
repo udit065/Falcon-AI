@@ -1,6 +1,6 @@
 # Telegram alerts. The bot token and chat id are secrets and belong in .env, not here.
 send: ["BUY CE", "BUY PE", "EXIT"]   # HOLD can be added
-include_watch: false         # true also sends setups on watch, which are not buy signals,
-                             # once a day for each option
+include_watch: true          # the owner's wish: also setups on watch, which are not buy signals.
+                             # Once a day for each option
 poll_seconds: 30             # provisional: how often to look for new signals
 max_lines: 5                 # provisional: reasons and warnings shown in one alert

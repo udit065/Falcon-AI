@@ -1,5 +1,6 @@
 @echo off
-rem Opens the Falcon AI dashboard. Double-click this file.
+rem Starts Falcon AI: live prices, repeated scans, Telegram alerts and the dashboard.
+rem Double-click this file and leave its window open. Close the window to stop everything.
 rem The first time, it sets everything up in the .venv folder next to it.
 setlocal
 cd /d "%~dp0"
@@ -30,15 +31,15 @@ if errorlevel 1 goto failed
 
 :install
 rem Installs again only when the list of needed packages has changed.
-fc /b pyproject.toml ".venv\installed.toml" >nul 2>&1
+fc /b pyproject.toml ".venv\installed-all.toml" >nul 2>&1
 if not errorlevel 1 goto start
 echo Downloading what Falcon needs. This can take a few minutes.
-".venv\Scripts\python.exe" -m pip install --quiet --disable-pip-version-check -e ".[web]"
+".venv\Scripts\python.exe" -m pip install --quiet --disable-pip-version-check -e ".[web,stream]"
 if errorlevel 1 goto failed
-copy /y pyproject.toml ".venv\installed.toml" >nul
+copy /y pyproject.toml ".venv\installed-all.toml" >nul
 
 :start
-".venv\Scripts\python.exe" -m falcon.dashboard %*
+".venv\Scripts\python.exe" -m falcon.start %*
 if errorlevel 1 goto failed
 exit /b 0
 

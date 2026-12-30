@@ -311,7 +311,7 @@ def stock(found: Scan) -> None:
         bullets(signal.reasons)
     with right:
         st.subheader("Risks and warnings")
-        bullets(signal.risk_warnings or ("None recorded.",))
+        bullets(views.risks(signal) or ("None recorded.",))
     if signal.invalidation:
         st.subheader("Forget this idea if")
         bullets(signal.invalidation)

@@ -1,0 +1,3 @@
+# What Open Falcon.bat runs (falcon/start).
+scan_every_minutes: 10       # provisional: 5 or more. Option chains are renewed every 10 minutes
+scan_delay_seconds: 45       # provisional: lets the bar that has just closed arrive first
