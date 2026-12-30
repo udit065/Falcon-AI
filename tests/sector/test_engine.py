@@ -234,7 +234,7 @@ def test_rotation_table():
 def test_shipped_config():
     cfg = config.load("sector", SectorConfig)
     regime = config.load("regime", RegimeConfig)
-    assert len(cfg.sectors) == 21 and len(cfg.sector_by_symbol) == 218
+    assert len(cfg.sectors) == 21 and len(cfg.sector_by_symbol) == 225
     assert set(regime.cyclical + regime.defensive) <= set(cfg.sectors)
     needed = {cfg.benchmark, regime.bank_index, regime.vix, regime.midcap_index}
     needed |= {s.index for s in cfg.sectors.values() if s.index}
