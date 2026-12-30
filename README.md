@@ -19,6 +19,27 @@ pytest
 
 No token is needed for the tests. For real market data, copy `.env.example` to `.env` and add an Upstox Analytics Token, which is read-only.
 
+## Open the dashboard
+
+On Windows, double-click `Open Falcon.bat`. The first time, it sets everything up. Elsewhere:
+
+```
+pip install -e ".[web]"
+python -m falcon.dashboard          # add --demo to see the made-up stocks again
+```
+
+It opens in the browser and can be reached only from your own computer. Until a real scan is stored it shows made-up stocks, under a red banner that says so.
+
+## Telegram alerts
+
+Alerts come from the same stored signals as the dashboard. They are off until you do this once:
+
+1. In Telegram, write to **@BotFather**, send `/newbot`, and put the token it gives you in `.env` as `TELEGRAM_BOT_TOKEN`.
+2. Send your new bot any message, then run `python -m falcon.telegram chat-id` and put the line it prints in `.env`.
+3. Run `python -m falcon.telegram test`. A message arrives.
+
+`python -m falcon.telegram run` then sends new alerts while it is open. `preview` shows what an alert looks like and sends nothing. BUY and EXIT are sent; setups on watch only with `include_watch` in `config/telegram.yaml`.
+
 ## Scan the market
 
 ```

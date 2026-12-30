@@ -558,4 +558,5 @@ def main() -> None:
     chosen.run()
 
 
-main()
+if __name__ == "__main__":  # Streamlit runs this file as the main program.
+    main()

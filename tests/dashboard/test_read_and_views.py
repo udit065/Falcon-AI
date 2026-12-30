@@ -1,0 +1,209 @@
+from datetime import date, datetime, timedelta
+
+import pytest
+from sqlalchemy import func, select
+
+from falcon.contracts import (
+    Bias,
+    Component,
+    Contract,
+    DataStatus,
+    Decision,
+    Evidence,
+    Provenance,
+    Signal,
+    TradePlan,
+)
+from falcon.core.clock import IST
+from falcon.core.db import (
+    FillRow,
+    PositionRow,
+    QuoteRow,
+    SignalRow,
+    create_all,
+    make_engine,
+    session_factory,
+)
+from falcon.dashboard import views
+from falcon.dashboard.read import Reader, made_up
+from falcon.pipeline.store import ScanStore, signal_id
+
+NOON = datetime(2026, 12, 28, 12, 0, tzinfo=IST)
+
+
+def evidence(symbol, at, component=Component.SMC, source="upstox", **changes):
+    values = dict(
+        component=component, engine="test", symbol=symbol, as_of=at, status=DataStatus.VALID,
+        bias=Bias.BULLISH, strength=0.5, reasons=("because",),
+        provenance=(Provenance(source=source, data_ts=at, received_ts=at),),
+    )  # fmt: skip
+    return Evidence(**{**values, **changes})
+
+
+def plan(symbol):
+    return TradePlan(
+        contract=Contract(
+            instrument_key=f"NSE_FO|{symbol}", symbol=symbol, kind="CE", expiry=date(2027, 1, 25),
+            strike=100, lot_size=500, tick_size=0.05, trading_symbol=f"{symbol} 100 CE",
+        ),
+        entry=10, entry_low=9.9, entry_high=10.1, stop_loss=7, target1=13, target2=16, target3=20,
+        risk_reward=2, expected_holding="up to 3 days",
+    )  # fmt: skip
+
+
+def signal(symbol="AAA", decision=Decision.WATCH, at=NOON, score=30, found=None, **changes):
+    values = dict(
+        id=signal_id(symbol, at), symbol=symbol, decision=decision, as_of=at,
+        expires_at=at + timedelta(minutes=15), score=score, coverage=60, data_quality=1,
+        evidence=(evidence(symbol, at),) if found is None else found,
+        reasons=("Good setup.", "Not a BUY: portfolio risk was not checked."),
+        invalidation=("It falls.",),
+        plan=None if decision is Decision.NO_TRADE else plan(symbol),
+    )  # fmt: skip
+    return Signal(**{**values, **changes})
+
+
+@pytest.fixture
+def db(tmp_path):
+    engine = make_engine(f"sqlite:///{tmp_path / 'x.sqlite'}")
+    create_all(engine)
+    yield engine
+    engine.dispose()
+
+
+def test_an_empty_database_is_not_ready(tmp_path, db):
+    bare = make_engine(f"sqlite:///{tmp_path / 'bare.sqlite'}")
+    assert not Reader(bare).ready()
+    bare.dispose()
+    assert not Reader(db).ready()
+    assert Reader(db).scan() is None
+
+
+def test_the_dashboard_shows_exactly_the_stored_signal(db):
+    original = signal()
+    ScanStore(db).save(original)
+    assert Reader(db).scan().signals == (original,)
+
+
+def test_a_scan_that_is_still_running_keeps_the_earlier_signals(db):
+    store = ScanStore(db)
+    for symbol in ("AAA", "BBB"):
+        store.save(signal(symbol))
+    store.save(signal("AAA", at=NOON + timedelta(minutes=5), score=40))
+    scan = Reader(db).scan()
+    assert {s.symbol: s.score for s in scan.signals} == {"AAA": 40, "BBB": 30}
+    assert scan.waiting == 1
+    assert scan.as_of == NOON + timedelta(minutes=5)
+
+
+def test_yesterdays_signals_are_not_mixed_in(db):
+    store = ScanStore(db)
+    store.save(signal("OLD", at=NOON - timedelta(days=1)))
+    store.save(signal("NEW"))
+    assert [s.symbol for s in Reader(db).scan().signals] == ["NEW"]
+
+
+def test_reading_writes_nothing(db):
+    ScanStore(db).save(signal())
+    with db.connect() as connection:
+        before = connection.exec_driver_sql("PRAGMA data_version").scalar()
+        reader = Reader(db)
+        reader.scan(), reader.positions(), reader.history("AAA"), reader.prices("AAA", NOON)
+        reader.stock_list(), reader.data_problems()
+        assert connection.exec_driver_sql("PRAGMA data_version").scalar() == before
+    with session_factory(db)() as session:
+        assert session.scalar(select(func.count()).select_from(SignalRow)) == 1
+
+
+def test_paper_trades_are_counted_after_costs(db):
+    ScanStore(db).save(signal("AAA"))
+    ScanStore(db).save(signal("BBB"))
+    with session_factory(db).begin() as session:
+        for symbol, left in (("AAA", 500), ("BBB", 0)):
+            session.add(
+                PositionRow(
+                    id=symbol, signal_id=signal_id(symbol, NOON), symbol=symbol,
+                    instrument_key=f"NSE_FO|{symbol}", option_type="CE", expiry=date(2027, 1, 25),
+                    lot_size=500, quantity_opened=1000, quantity_open=left, entry_price=10,
+                    stop_loss=7, opened_at=NOON, closed_at=None if left else NOON, state={},
+                )
+            )  # fmt: skip
+        session.flush()
+        for name, position, side, quantity, price in (
+            ("1", "AAA", "OPEN", 1000, 10), ("2", "AAA", "CLOSE", 500, 13),
+            ("3", "BBB", "OPEN", 1000, 10), ("4", "BBB", "CLOSE", 1000, 7),
+        ):  # fmt: skip
+            session.add(
+                FillRow(
+                    id=name, position_id=position, side=side, quantity=quantity, price=price,
+                    costs=50, reason="stop", at=NOON,
+                )
+            )  # fmt: skip
+        session.add(
+            QuoteRow(
+                instrument_key="NSE_FO|AAA", ltp=12.5, bid=12, ask=13, source="upstox",
+                data_ts=NOON, received_ts=NOON, status="VALID",
+            )
+        )  # fmt: skip
+    found = {p.symbol: p for p in Reader(db).positions()}
+    assert found["AAA"].realised == 500 * 3 - 100
+    assert found["AAA"].unrealised == 500 * 2  # at the bid, not the last trade
+    assert found["BBB"].realised == -3000 - 100
+    result = views.performance(list(found.values()))
+    assert (result["trades"], result["won"], result["total"]) == (1, 0, -3100)
+    assert result["profit_factor"] == 0
+    assert list(views.open_trades(list(found.values()))["Stock"]) == ["AAA"]
+    assert list(views.journal(list(found.values()))["Stock"]) == ["BBB"]
+
+
+def test_made_up_prices_are_recognised():
+    assert not made_up([signal()])
+    fake = signal(found=(evidence("AAA", NOON, source="synthetic"),))
+    assert made_up([signal(), fake])
+
+
+def test_ranking_puts_buys_first_and_marks_old_signals():
+    signals = [
+        signal("LOW", Decision.NO_TRADE, score=90),
+        signal("SEEN", score=50),
+        signal("BEST", Decision.BUY_CE, score=40),
+    ]
+    table = views.scanner(signals, NOON + timedelta(minutes=15))
+    assert list(table["Stock"]) == ["BEST", "SEEN", "LOW"]
+    assert set(table["Valid"]) == {"Expired"}
+    assert set(views.scanner(signals, NOON)["Valid"]) == {"Yes"}
+    assert [s.symbol for s in views.ideas(signals, "CE")] == ["BEST", "SEEN"]
+    assert views.ideas(signals, "PE") == []
+
+
+def test_the_score_table_has_all_eleven_parts_and_hides_no_gap():
+    unknown = Evidence.unknown(Component.FUTURES_OI, "futures", "AAA", NOON, "No futures candles.")
+    table = views.points(signal(found=(evidence("AAA", NOON), unknown))).set_index("Part")
+    assert len(table) == 11 and table["Weight"].sum() == 100
+    assert table.loc["Smart money (SMC)", "Strength"] == 50
+    assert table.loc["Futures and OI", "View"] == "UNKNOWN"
+    assert table.loc["Futures and OI", "Why"] == "No futures candles."
+    assert table.loc["AI model", "View"] == "NOT BUILT YET"
+
+
+def test_every_view_accepts_a_stock_without_any_evidence():
+    bare = signal("AAA", Decision.NO_TRADE, found=())
+    for view in (views.smc, views.futures, views.sectors, views.freshness, views.gaps):
+        assert view([bare]).empty
+    assert views.zones(bare).empty
+    assert views.chain(bare) is None and views.market([bare]) is None
+    assert views.strikes({}).empty
+
+
+@pytest.mark.parametrize(
+    "value, text",
+    [(0, "₹0"), (999, "₹999"), (100000, "₹1,00,000"), (-1234567, "-₹12,34,567"), (None, "UNKNOWN")],
+)
+def test_rupees(value, text):
+    assert views.rupees(value) == text
+
+
+def test_engine_names_become_words_only_as_labels():
+    assert views.readable("price_momentum: up") == "Price momentum: up"
+    assert views.readable("By fake_breakout (TRAP): x") == "By fake breakout (TRAP): x"
+    assert views.readable("The regime changed") == "The regime changed"

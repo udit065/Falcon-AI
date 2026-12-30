@@ -28,8 +28,8 @@ from falcon.traps import DETECTOR
 INDEX = "NSE_INDEX|"
 STOCKS = (
     # name, daily trend, volatility, price, seed
-    ("DEMOSTEEL", 0.004, 0.35, 400, 12), ("DEMOPHARMA", 0.002, 0.20, 400, 18),
-    ("DEMOMOTORS", 0.004, 0.20, 400, 10), ("DEMOPOWER", -0.004, 0.20, 1500, 15),
+    ("DEMOSTEEL", 0.002, 0.20, 400, 59), ("DEMOPHARMA", 0.002, 0.20, 400, 18),
+    ("DEMOMOTORS", 0.004, 0.20, 400, 10), ("DEMOPOWER", -0.003, 0.25, 1500, 35),
     ("DEMOCEMENT", -0.004, 0.35, 400, 16), ("DEMOBANK", 0.0, 0.25, 1000, 3),
     ("DEMOTECH", 0.003, 0.30, 2200, 21), ("DEMOFOODS", -0.002, 0.18, 700, 22),
 )  # fmt: skip
