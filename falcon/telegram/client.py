@@ -11,6 +11,8 @@ from typing import Any
 
 import httpx
 
+from falcon.core.config import secret
+
 API = "https://api.telegram.org"
 HELP = {
     400: "Telegram did not accept the message. Check TELEGRAM_CHAT_ID.",
@@ -26,6 +28,12 @@ class TelegramError(RuntimeError):
         self.retry_after = retry_after
         self.final = final
         """True when trying again cannot help until a setting is changed."""
+
+
+def own_chat() -> Telegram | None:
+    """For messages to the owner. None if Telegram is not set up."""
+    token, chat = secret("TELEGRAM_BOT_TOKEN"), secret("TELEGRAM_CHAT_ID")
+    return Telegram(token, chat) if token and chat else None
 
 
 class Telegram:

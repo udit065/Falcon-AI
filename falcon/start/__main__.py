@@ -17,16 +17,18 @@ import signal
 import sys
 import time
 import webbrowser
+from datetime import date, datetime
 from pathlib import Path
 
 from falcon.core.clock import now
 from falcon.core.config import load_env, secret
 from falcon.core.safety import assert_paper_only
+from falcon.data.token import token_warning
 from falcon.start.config import load
 from falcon.start.day import Day, Done
 from falcon.start.notices import Notices
 from falcon.start.processes import Program, battery, only_one, stay_awake
-from falcon.telegram.client import Telegram, TelegramError
+from falcon.telegram.client import Telegram, TelegramError, own_chat
 
 TICK_SECONDS = 3
 LOW_BATTERY = 25  # percent
@@ -89,9 +91,22 @@ def missing() -> tuple[bool, bool]:
     return prices, bool(token and chat)
 
 
-def telegram() -> Telegram | None:
-    token, chat = secret("TELEGRAM_BOT_TOKEN"), secret("TELEGRAM_CHAT_ID")
-    return Telegram(token, chat) if token and chat else None
+class TokenWatch:
+    """Says once a day that the Upstox token ends soon, and once that it has ended."""
+
+    def __init__(self, tell: Notices) -> None:
+        self._tell = tell
+        self._said: tuple[date, bool] | None = None
+
+    def look(self, moment: datetime) -> None:
+        found = token_warning(secret("UPSTOX_ANALYTICS_TOKEN"), moment)
+        if found is None:
+            return
+        ended, text = found
+        if self._said != (moment.date(), ended):
+            self._said = moment.date(), ended
+            say(text)
+            self._tell.add("token ended" if ended else "token ends", text, moment)
 
 
 def already_running(options: argparse.Namespace) -> int:
@@ -138,7 +153,7 @@ def main(arguments: list[str] | None = None) -> int:
         return run(options, done)
     except Exception as error:
         say(f"PROBLEM: Falcon stopped: {type(error).__name__}: {str(error)[:200]}")
-        if phone := telegram():
+        if phone := own_chat():
             Notices(phone.send, done).add(
                 "crash", f"PROBLEM: Falcon stopped ({type(error).__name__}). Look at its window.",
                 now(),
@@ -156,10 +171,11 @@ def run(options: argparse.Namespace, done: Done) -> int:
     prices, alerts = missing()
     if options.unattended and not prices and not alerts:
         return 0  # Trying again would not help.
-    phone = telegram() if alerts else None
+    phone = own_chat() if alerts else None
     tell = Notices(phone.send if phone else None, done)
     if not prices and options.unattended:
         tell.add("token", "PROBLEM: UPSTOX_ANALYTICS_TOKEN is empty in the .env file.", now())
+    token = TokenWatch(tell)
     stored = Stored()
     day = Day(
         stored, Program, done, load(), say, prices=prices, alerts=alerts, tell=tell,
@@ -171,6 +187,7 @@ def run(options: argparse.Namespace, done: Done) -> int:
     try:
         while True:
             try:
+                token.look(now())
                 day.tick(now())
                 left = battery()
                 if left is not None and left <= LOW_BATTERY and day.busy(now()):

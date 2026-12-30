@@ -1,3 +1,5 @@
+import base64
+import json
 import os
 import subprocess
 import sys
@@ -9,6 +11,7 @@ import pytest
 
 from falcon.core.clock import IST
 from falcon.core.db import CandleRow, UniverseMember, create_all, make_engine, session_factory
+from falcon.start import __main__ as start_program
 from falcon.start.__main__ import write_env
 from falcon.start.config import StartConfig, load
 from falcon.start.day import Day, Done, last_finished
@@ -364,3 +367,23 @@ def test_the_chat_id_changes_one_line_of_the_env_file(tmp_path, end):
 
 def test_the_settings_file_is_valid():
     assert load().scan_every_minutes >= 5 and sys.version_info >= (3, 12)
+
+
+def test_the_token_is_watched_while_the_window_is_open(tmp_path, monkeypatch, capsys):
+    end = at("03:30", MONDAY + timedelta(days=1))
+    content = base64.urlsafe_b64encode(json.dumps({"exp": int(end.timestamp())}).encode())
+    monkeypatch.setenv("UPSTOX_ANALYTICS_TOKEN", f"head.{content.decode()}.signature")
+    phone = []
+
+    def watch():
+        return start_program.TokenWatch(Notices(phone.append, Done(tmp_path / "start.json")))
+
+    open_window, moment = watch(), end - timedelta(hours=30)
+    while moment < end + timedelta(hours=3):
+        open_window.look(moment)
+        moment += timedelta(minutes=10)
+    watch().look(moment)  # A restart shows it again, but does not send it again.
+    said = [x for x in capsys.readouterr().out.splitlines() if "PROBLEM" in x]
+    kinds = ["ended" if "token ended" in x else "ends" for x in said]
+    assert kinds == ["ends", "ends", "ended", "ended"]
+    assert len(phone) == 3 and content.decode() not in "".join([*phone, *said])

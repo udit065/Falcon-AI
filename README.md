@@ -150,7 +150,7 @@ python -m falcon.backtest backup                        # copy it to a private G
 python -m falcon.backtest restore                       # and back into an empty database
 ```
 
-It needs an Upstox account on the Plus plan; the read-only Analytics Token in `.env` is enough. It loads the F&O stock list of every past day, including stocks that NSE has removed since, then the stocks' prices, then futures and options: first since 2024 for the 50 stocks of the first test, then for all others, newest six expiries first. Everything takes days, so stop it whenever you like: it goes on where it stopped. It uses only requests that live prices and scans leave over, and stops at 25% battery or below 3 GB of free disk space.
+It needs an Upstox account on the Plus plan; the read-only Analytics Token in `.env` is enough. It loads the F&O stock list of every past day, including stocks that NSE has removed since, then the stocks' prices, then futures and options: first since 2024 for the 50 stocks of the first test, then for all others, newest six expiries first. Everything takes days, so stop it whenever you like: it goes on where it stopped. If an error stops it, Telegram tells you why. Falcon also warns there a day before the Upstox token ends. It uses only requests that live prices and scans leave over, and stops at 25% battery or below 3 GB of free disk space.
 
 What to know about this data:
 
