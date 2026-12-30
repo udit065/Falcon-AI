@@ -14,7 +14,7 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
-from datetime import date, timedelta
+from datetime import date
 from pathlib import Path
 
 from falcon.backtest import report as reports
@@ -24,10 +24,8 @@ from falcon.backtest.config import load
 from falcon.backtest.demo import demo_market
 from falcon.backtest.market import GuardedMarket
 from falcon.backtest.validate import validate
-from falcon.contracts import Stock
 from falcon.core.clock import IST, now
-from falcon.core.config import database_url, load_env
-from falcon.core.db import create_all, make_engine
+from falcon.core.config import load_env
 from falcon.core.registry import engines
 from falcon.core.safety import assert_paper_only
 from falcon.strikes import SELECTOR
@@ -97,33 +95,14 @@ def _demo(options) -> int:
 
 
 def _run(options) -> int:
-    cfg = load()
-    url = database_url()
-    engine = make_engine(url)
-    create_all(engine)
-    today = now().astimezone(IST).date()
-    last = min(options.last or today, today)
-    market, universe = runner.open_market(engine, cfg, options.assume_universe)
-    probe: dict[str, Stock] = {}
-    for back in range(0, (last - options.first).days + 1, 7):
-        for stock in universe.stocks(last - timedelta(days=back)):
-            if not options.symbols or stock.symbol in options.symbols:
-                probe.setdefault(stock.symbol, stock)
-    # Trades may end after the last tested day, so the calendar goes on to today.
-    calendar = trading_days(market, list(probe.values()), options.first, today)
-    wanted = [d for d in calendar if d <= last]
-    days = [d for d in wanted if universe.stocks(d)]
-    engine.dispose()
-    if len(days) < len(wanted):
-        _say(f"{len(wanted) - len(days)} days left out: no stock list was stored for them.")
+    setups, days = runner.stored_setups(
+        options.first, options.last, options.out / "cache", symbols=options.symbols,
+        assume_universe=options.assume_universe, workers=options.workers, report=_say,
+    )  # fmt: skip
     if not days:
         print("No stored stock list or prices for these days. See the README.")
         return 1
-    setups = runner.collect(
-        url, days, calendar, options.out / "cache", symbols=tuple(options.symbols) or None,
-        assume_universe=options.assume_universe, workers=options.workers, report=_say,
-    )  # fmt: skip
-    return _finish(setups, days, cfg, options.out)
+    return _finish(setups, days, load(), options.out)
 
 
 def _options(options) -> int:

@@ -220,6 +220,19 @@ class Probability(Model):
     expected_holding_days: Annotated[float, Field(ge=0)]
     calibrated: bool
     sample_size: Annotated[int, Field(ge=0)]
+    expected_move_pct: Finite | None = Field(
+        default=None, description="Of the premium, before slippage and charges"
+    )
+    expectancy_r: Finite | None = Field(
+        default=None, description="Expected result after costs, in units of the planned risk"
+    )
+    model_id: str | None = Field(default=None, description="The registered model behind it")
+
+    @model_validator(mode="after")
+    def _possible(self) -> Self:
+        if self.target2 > self.target1 + 1e-9:
+            raise ValueError("Target 2 cannot be more likely than target 1.")
+        return self
 
 
 class TradePlan(Model):

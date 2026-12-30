@@ -13,7 +13,7 @@ Needs Python 3.12 or newer.
 ```
 python -m venv .venv
 .venv\Scripts\activate        # Windows. On Linux or macOS: source .venv/bin/activate
-pip install -e ".[dev]"
+pip install -e ".[dev,ml]"
 pytest
 ```
 
@@ -81,6 +81,23 @@ python -m falcon.backtest run --from 2026-12-29         # every stored stock, si
 It runs the same engines and trade plans on past days, buys at the ask, sells at the bid, and takes off all charges. Then it checks on days that nothing was chosen with whether a strategy, and each module, really earns more. The report is in `var/backtests`. It says SUPPORTED only when nothing speaks against a strategy.
 
 Days before the first stored stock list are left out. `--assume-universe` includes them for a first look, but such a result is biased and never counts as support. Keep reports private: Upstox allows its data for your own use only.
+
+## Train the AI models
+
+```
+python -m falcon.ai train --demo                        # made-up stocks, needs nothing
+python -m falcon.probability train --demo               # made-up trades, needs nothing
+python -m falcon.ai train --from 2026-12-29             # predictions: direction, trend, breakout and others
+python -m falcon.probability train --from 2026-12-29    # the chances of reaching the targets or the stop
+python -m falcon.ai list                                # every model and its verdict
+python -m falcon.ai approve MODEL                       # let a validated model be used
+```
+
+A model is VALIDATED only when it did well on later days it had not seen, and its probabilities matched what happened. Even then it does nothing until you approve it, and an unvalidated model cannot be approved. Until there is an approved model, predictions and probabilities stay UNKNOWN. Each model has a report beside it in `var/models`.
+
+It takes about six months of stored days before a model can pass, because it needs days to learn from, later days to be tested on, and a last part that is used only once. `--assume-universe` allows a first look at earlier days, but such a model never passes.
+
+AI confidence and probability are different numbers. The confidence says how strongly the prediction models lean one way. The probability says how often trades like this one reached their targets.
 
 ## Layout
 
