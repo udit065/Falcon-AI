@@ -1,6 +1,7 @@
 import json
 from datetime import date, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -8,10 +9,18 @@ from data_helpers import FUTURE, KEY, bar, candle_rows, day_bars, ist, transport
 
 from falcon.contracts import Contract, DataStatus, Timeframe
 from falcon.core.safety import SafetyViolation
+from falcon.data import __main__ as cli
 from falcon.data import upstox
 from falcon.data.history import History
 from falcon.data.ratelimit import RateLimiter
-from falcon.data.upstox import UpstoxAuthError, UpstoxClient, UpstoxError, UpstoxUnavailable
+from falcon.data.upstox import (
+    FEED,
+    HISTORY,
+    UpstoxAuthError,
+    UpstoxClient,
+    UpstoxError,
+    UpstoxUnavailable,
+)
 
 TOKEN = "secret-token"
 MON = date(2026, 12, 28)
@@ -236,6 +245,7 @@ class Exchange:
         self.factor = 1.0
         self.requests = []
         self.fail_after = None
+        self.empty = set()
 
     def __call__(self, path, params):
         self.requests.append(path)
@@ -247,7 +257,10 @@ class Exchange:
         else:
             last, first = (date.fromisoformat(p) for p in parts[-2:])
             wanted = [d for d in self.days if first <= d <= last]
-        bars = [b for d in wanted for b in self.days.get(d, [])] if "minutes" in path else []
+        if "minutes" in path:
+            bars = [b for d in wanted for b in self.days.get(d, []) if d not in self.empty]
+        else:
+            bars = [bar(ist(d, 9, 15)) for d in wanted if d in self.days]
         return {
             "candles": [
                 [r[0], *(v * self.factor for v in r[1:5]), *r[5:]] for r in candle_rows(bars)
@@ -295,6 +308,109 @@ def test_a_split_reloads_the_whole_series(box):
     assert max(b.close for b in bars) < 55 and box.issues()["ADJUSTED"] == 1
 
 
+def in_range():
+    return [d for d in WEEKDAYS if d >= MON - timedelta(days=180)]
+
+
+def assert_complete(box, exchange):
+    days = {b.start.date() for b in box.market.candles(KEY, Timeframe.M5, box.clock(), 99_999)}
+    assert days == set(in_range())
+    count = sum(len(exchange.days[d]) for d in in_range())
+    assert len(box.market.candles(KEY, Timeframe.M5, box.clock(), 99_999)) == count
+
+
+def test_history_after_the_live_feed_loads_the_older_days(box):
+    """The feed's repair stores today's first bars as history, before any backfill."""
+    exchange = Exchange(WEEKDAYS)
+    h = history(box, exchange)
+    box.clock.now = ist(MON, 11, 2)
+    h.fill_today(KEY)
+    box.store.save_candles(KEY, day_bars(MON, 21, 22), FEED)
+    box.clock.now = ist(MON, 20)
+    assert h.update_all([KEY]) == [] and h.incomplete == {}
+    assert_complete(box, exchange)
+
+
+def test_history_after_the_token_check_loads_the_older_days(box):
+    exchange = Exchange(WEEKDAYS)
+    h = history(box, exchange)
+    for d in in_range()[-6:-1]:
+        box.store.save_candles(KEY, exchange.days[d], HISTORY)
+    box.store.save_candles(KEY, [bar(ist(MON, 9, 15), timeframe=Timeframe.D1)], HISTORY)
+    assert h.update_all([KEY]) == [] and h.incomplete == {}
+    assert_complete(box, exchange)
+
+
+def test_a_database_that_already_has_gaps_is_filled(box):
+    """Left by the old version: some days whole, some cut short, many missing."""
+    exchange = Exchange(WEEKDAYS)
+    h = history(box, exchange)
+    days = in_range()
+    for d in (days[10], days[60], *days[-4:-1]):
+        box.store.save_candles(KEY, exchange.days[d], HISTORY)
+    box.clock.now = ist(days[30], 10, 21)
+    box.store.save_candles(KEY, exchange.days[days[30]][:13], HISTORY)
+    box.clock.now = ist(MON, 20)
+    h.update_all([KEY])
+    assert_complete(box, exchange)
+    assert h.incomplete == {}
+    exchange.requests.clear()
+    h.update_all([KEY])
+    assert len(exchange.requests) == 4  # Daily and 5-minute, each with today's bars.
+
+
+def test_a_split_is_found_behind_days_the_live_feed_started(box):
+    exchange = Exchange(WEEKDAYS)
+    h = history(box, exchange)
+    days = in_range()
+    box.clock.now = ist(days[-8], 20)
+    h.update_all([KEY])
+    exchange.factor = 0.5
+    for d in days[-7:-1]:
+        box.clock.now = ist(d, 10, 21)
+        half = [b.model_copy(update={n: getattr(b, n) / 2 for n in ("open", "high", "low",
+                "close")}) for b in exchange.days[d][:13]]  # fmt: skip
+        box.store.save_candles(KEY, half, HISTORY)
+    box.clock.now = ist(MON, 20)
+    h.update_all([KEY])
+    bars = box.market.candles(KEY, Timeframe.M5, box.clock(), 99_999)
+    assert max(b.close for b in bars) < 55
+
+
+def test_days_that_stay_missing_are_reported(box):
+    exchange = Exchange(WEEKDAYS)
+    gone = in_range()[40]
+    exchange.empty = {gone}
+    lines = []
+    h = history(box, exchange)
+    assert h.update_all([KEY], lines.append) == []
+    assert h.incomplete == {KEY: [gone]} and "missing for 1 days" in lines[-1]
+    assert box.issues()["GAP"] == 1
+
+
+def test_the_token_check_passes_with_auction_bars(box, capsys, monkeypatch):
+    monkeypatch.setattr(cli, "now", box.clock)
+    exchange = Exchange(WEEKDAYS)
+    for d, bars in exchange.days.items():
+        if d >= date(2026, 12, 7):
+            bars += [bar(ist(d, 15, 30)), bar(ist(d, 15, 40))]
+
+    def handler(path, params):
+        if "authorize" in path:
+            return {"authorized_redirect_uri": "wss://x.upstox.com/market-data-feeder/v3"}
+        if "quotes" in path:
+            stamp = box.clock().isoformat()
+            item = {"instrument_token": cli.CHECK_KEY, "last_price": 100, "timestamp": stamp}
+            return {"NSE_EQ:X": item}
+        return exchange(path, params)
+
+    app = SimpleNamespace(
+        client=client(box, handler), store=box.store, engine=box.engine, config=box.config
+    )
+    assert cli.check(app) == 0
+    assert "All good." in capsys.readouterr().out
+
+
 def test_todays_bars_are_added(box):
     box.clock.now = ist(MON, 11, 2)
     history(box, Exchange([MON])).update(KEY, Timeframe.M5)
@@ -308,4 +424,5 @@ def test_one_failing_instrument_does_not_stop_the_rest(box):
 
     lines = []
     failed = history(box, handler).update_all(["NSE_EQ|BAD", KEY, FUTURE], lines.append)
-    assert failed == ["NSE_EQ|BAD"] and len(lines) == 5
+    assert failed == ["NSE_EQ|BAD"] and len(lines) == 6
+    assert "still missing" in lines[3]  # A stock without any prices; a new future may have none.

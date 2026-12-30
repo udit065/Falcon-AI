@@ -167,7 +167,7 @@ def test_futures_bars_after_1530_are_stored_but_not_shown(box):
     shown = box.market.candles(FUTURE, Timeframe.M5, box.clock(), 10)
     assert [c.start.minute for c in shown] == [25]
     # The stock has no such bars.
-    assert box.store.save_candles(KEY, late, HISTORY).rejected == 3
+    assert box.store.save_candles(KEY, late, HISTORY).skipped == 3
 
 
 def test_a_daily_close_is_not_known_before_the_auction_ends(box):

@@ -163,7 +163,7 @@ def check(app: App) -> int:
         )
         saved = app.store.save_candles(CHECK_KEY, bars, "upstox-history")
         good = good and bool(bars) and not saved.rejected
-        print(f"{timeframe} history: {len(bars)} bars, {saved.rejected} rejected")
+        print(f"{timeframe} history: {len(bars)} bars, {saved.rejected} with errors")
         if bars:
             print(f"  newest: {bars[-1].start:%d %b %Y %H:%M}, close {bars[-1].close}")
     quote = app.client.quotes([CHECK_KEY]).get(CHECK_KEY)
@@ -241,7 +241,9 @@ def main(arguments: list[str] | None = None) -> int:
             asyncio.run(live(app, keys))
             return 0
         failed = app.history.update_all(keys, print)
-        print(f"{len(keys) - len(failed)} of {len(keys)} instruments up to date.")
+        print(f"{len(keys) - len(failed)} of {len(keys)} instruments updated without an error.")
+        if app.history.incomplete:
+            print(f"{len(app.history.incomplete)} still lack 5-minute prices for some days.")
         return 1 if failed else 0
     except UpstoxError as error:
         print(error, file=sys.stderr)

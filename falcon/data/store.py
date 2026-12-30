@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Engine, func, select
+from sqlalchemy import Engine, Select, select
 from sqlalchemy.dialects import postgresql, sqlite
 
 from falcon.contracts import (
@@ -21,7 +21,7 @@ from falcon.contracts import (
     Quote,
     Timeframe,
 )
-from falcon.core.clock import now
+from falcon.core.clock import IST, SESSION_OPEN, now
 from falcon.core.db import CandleRow, ChainSnapshot, QuoteRow, session_factory
 from falcon.data.config import DataConfig
 from falcon.data.quality import (
@@ -34,7 +34,7 @@ from falcon.data.quality import (
     with_status,
     worst,
 )
-from falcon.data.sessions import known_at
+from falcon.data.sessions import at, is_derivative, known_at, last_trade_time
 from falcon.data.upstox import FEED
 
 _VALUES = ("open", "high", "low", "close", "volume", "oi")
@@ -46,6 +46,8 @@ class Saved:
     changed: int = 0
     duplicate: int = 0
     rejected: int = 0
+    # Correct bars that are not kept: the one still forming, and those of the closing auction.
+    skipped: int = 0
 
 
 class Store:
@@ -79,14 +81,15 @@ class Store:
         """
         received = self._clock()
         good: dict[datetime, tuple[Candle, datetime]] = {}
-        duplicate = rejected = 0
+        duplicate = rejected = skipped = 0
         for candle in candles:
             data_ts = known(key, candle.start, candle.timeframe)
             problem = candle_problem(key, candle, data_ts, received)
             if problem is not None:
-                rejected += 1
-                # The bar still forming is normal in Upstox's answer for today.
-                if problem is not Issue.NOT_CLOSED:
+                if problem in (Issue.NOT_CLOSED, Issue.AFTER_CLOSE):
+                    skipped += 1
+                else:
+                    rejected += 1
                     self._log.add(problem, source, key, start=candle.start.isoformat())
                 continue
             if candle.start in good:
@@ -94,7 +97,7 @@ class Store:
                 self._log.add(Issue.DUPLICATE, source, key, start=candle.start.isoformat())
             good[candle.start] = (candle, data_ts)
         if not good:
-            return Saved(duplicate=duplicate, rejected=rejected)
+            return Saved(duplicate=duplicate, rejected=rejected, skipped=skipped)
 
         timeframe = candles[0].timeframe
         rows: list[dict[str, Any]] = []
@@ -152,7 +155,7 @@ class Store:
                         },
                     )
                 )
-        return Saved(new, changed, duplicate, rejected)
+        return Saved(new, changed, duplicate, rejected, skipped)
 
     def _note_difference(self, key: str, old: CandleRow, candle: Candle, source: str) -> None:
         gap = max(
@@ -170,30 +173,47 @@ class Store:
             start=candle.start.isoformat(), was=old.close, now=candle.close, pct=round(gap, 3),
         )  # fmt: skip
 
-    def candle_span(self, key: str, timeframe: Timeframe) -> tuple[datetime, datetime] | None:
-        """Start of the first and last bar that came from the exchange's history."""
-        with self.sessions() as session:
-            first, last = session.execute(
-                select(func.min(CandleRow.start), func.max(CandleRow.start)).where(
-                    CandleRow.instrument_key == key,
-                    CandleRow.timeframe == timeframe.value,
-                    CandleRow.source != FEED,
-                )
-            ).one()
-        return (first, last) if first else None
+    def _official(self, key: str, timeframe: Timeframe, *columns: Any) -> Select:
+        """Bars from the exchange's history, not those built from the live feed."""
+        return select(*columns).where(
+            CandleRow.instrument_key == key,
+            CandleRow.timeframe == timeframe.value,
+            CandleRow.source != FEED,
+        )
 
-    def closes(self, key: str, timeframe: Timeframe, since: datetime) -> dict[datetime, float]:
+    def whole_days(self, key: str) -> set[date]:
+        """Days whose 5-minute history was fetched after trading ended.
+
+        A fetch always covers its day from the open, so an earlier one, such as a repair
+        by the live feed, leaves the rest of the day open.
+        """
+        fetched: dict[date, datetime] = {}
         with self.sessions() as session:
-            return dict(
-                session.execute(
-                    select(CandleRow.start, CandleRow.close).where(
-                        CandleRow.instrument_key == key,
-                        CandleRow.timeframe == timeframe.value,
-                        CandleRow.source != FEED,
-                        CandleRow.start >= since,
-                    )
-                ).all()
-            )
+            query = self._official(key, Timeframe.M5, CandleRow.start, CandleRow.received_ts)
+            for start, received in session.execute(query):
+                day = start.astimezone(IST).date()
+                fetched[day] = max(received, fetched.get(day, received))
+        return {day for day, when in fetched.items() if when >= last_trade_time(key, day)}
+
+    def traded_days(self, key: str, since: date) -> set[date]:
+        """Weekdays with a daily bar. Futures and options also need some volume that day."""
+        query = self._official(key, Timeframe.D1, CandleRow.start).where(
+            CandleRow.start >= at(since, SESSION_OPEN)
+        )
+        if is_derivative(key):
+            query = query.where(CandleRow.volume > 0)
+        with self.sessions() as session:
+            days = {start.astimezone(IST).date() for start in session.scalars(query)}
+        return {day for day in days if day.weekday() < 5}
+
+    def closes(
+        self, key: str, timeframe: Timeframe, since: datetime | None = None
+    ) -> dict[datetime, float]:
+        query = self._official(key, timeframe, CandleRow.start, CandleRow.close)
+        if since is not None:
+            query = query.where(CandleRow.start >= since)
+        with self.sessions() as session:
+            return dict(session.execute(query).all())
 
     # Quotes and chains
 

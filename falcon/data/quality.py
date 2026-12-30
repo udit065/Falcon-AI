@@ -13,13 +13,14 @@ from sqlalchemy.orm import sessionmaker
 from falcon.contracts import Candle, DataStatus, OptionChain, Quote, Timeframe
 from falcon.core.clock import IST, SESSION_OPEN, now
 from falcon.core.db import DataQualityLog
-from falcon.data.sessions import at, in_session, last_trade_time, slot
+from falcon.data.sessions import after_close, at, in_session, last_trade_time, slot
 
 
 class Issue(StrEnum):
     INVALID = "INVALID"
     OUTSIDE_SESSION = "OUTSIDE_SESSION"
     NOT_CLOSED = "NOT_CLOSED"
+    AFTER_CLOSE = "AFTER_CLOSE"
     FUTURE_TIME = "FUTURE_TIME"
     OUT_OF_ORDER = "OUT_OF_ORDER"
     LATE_TICK = "LATE_TICK"
@@ -79,6 +80,8 @@ def candle_problem(key: str, candle: Candle, data_ts: datetime, received: dateti
     if candle.timeframe is Timeframe.D1:
         opening = at(candle.start.astimezone(IST).date(), SESSION_OPEN)
         return None if candle.start == opening else Issue.INVALID
+    if after_close(key, candle.start):
+        return Issue.AFTER_CLOSE
     if not in_session(key, candle.start):
         return Issue.OUTSIDE_SESSION
     if candle.timeframe is Timeframe.M5 and slot(candle.start) != candle.start:
