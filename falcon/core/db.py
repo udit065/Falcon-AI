@@ -194,6 +194,23 @@ class FillRow(Base):
     )
 
 
+class EntryRow(Base):
+    """What became of each BUY signal in paper trading, so that a trade not made has a reason."""
+
+    __tablename__ = "paper_entry"
+    signal_id: Mapped[str] = mapped_column(ForeignKey("signal.id"), primary_key=True)
+    at: Mapped[datetime]
+    # WAITING can still change; the others are final.
+    outcome: Mapped[str] = mapped_column(String(8))
+    reason: Mapped[str]
+    payload: Mapped[dict]
+    __table_args__ = (
+        CheckConstraint(
+            "outcome in ('WAITING','OPENED','MISSED','REFUSED')", name="entry_outcome"
+        ),
+    )
+
+
 class EquityRow(Base):
     """What the paper account was worth, recorded while it is watched."""
 

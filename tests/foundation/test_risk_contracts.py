@@ -37,6 +37,13 @@ def test_quantity_follows_the_fills_and_the_time():
     assert quantities == [0, 1000, 600, 0]
 
 
+def test_an_option_can_expire_worthless_but_never_be_bought_for_nothing():
+    held = position(fill(), fill("f2", "CLOSE", 1000, 10, price=0))
+    assert held.quantity_at(NOW + timedelta(minutes=10)) == 0
+    with pytest.raises(ValidationError, match="bought"):
+        fill(price=0)
+
+
 @pytest.mark.parametrize(
     "fills",
     [

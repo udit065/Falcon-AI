@@ -338,14 +338,23 @@ class TrapReport(Model):
 
 
 class Fill(Model):
-    """One simulated execution. Buying opens a position and selling only ever closes one."""
+    """One simulated execution. Buying opens a position and selling only ever closes one.
+
+    Only a closing price can be 0: an option that expires worthless.
+    """
 
     id: str
     side: Literal["OPEN", "CLOSE"]
     quantity: Annotated[int, Field(gt=0, description="Shares, not lots")]
-    price: Price
+    price: Annotated[float, Field(ge=0, allow_inf_nan=False)]
     costs: Annotated[float, Field(ge=0, allow_inf_nan=False)] = 0.0
     at: AwareDatetime
+
+    @model_validator(mode="after")
+    def _bought_for_something(self) -> Self:
+        if self.side == "OPEN" and self.price == 0:
+            raise ValueError("Nothing can be bought for a price of 0.")
+        return self
 
 
 class Position(Model):
