@@ -21,6 +21,7 @@ from falcon.core.db import make_engine
 from falcon.core.safety import LIVE_TRADING, SafetyViolation, assert_paper_only
 from falcon.dashboard import outside, views
 from falcon.dashboard.read import Reader, Scan, made_up
+from falcon.global_markets.__main__ import NOTICE  # the credit that the sources ask for
 from falcon.learning import Report
 
 DATABASE = "FALCON_DASHBOARD_DATABASE"  # set by the launcher for the demonstration only
@@ -604,15 +605,15 @@ def world(found: Scan) -> None:
                 bullets(missing, 20)
     st.subheader("World events")
     events, news = outside.world_news(found.signals), outside.company_news(found.signals)
-    if events.empty and news.empty and unread(found, "news"):
-        return
-    table(events, "No fresh world event that matters for these stocks was found.")
-    st.subheader("News about the scanned stocks")
-    table(news, "No fresh company news was found.")
+    if not (events.empty and news.empty and unread(found, "news")):
+        table(events, "No fresh world event that matters for these stocks was found.")
+        st.subheader("News about the scanned stocks")
+        table(news, "No fresh company news was found.")
     st.caption(
         "Falcon sorts headlines by the words in them and can misread one. Open the link before "
         "you rely on it."
     )
+    st.caption(f"World headlines: [The GDELT Project](https://www.gdeltproject.org). {NOTICE}")
 
 
 def unread(found: Scan, engine: str) -> bool:
