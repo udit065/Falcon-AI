@@ -120,6 +120,17 @@ It takes about six months of stored days before a model can pass, because it nee
 
 AI confidence and probability are different numbers. The confidence says how strongly the prediction models lean one way. The probability says how often trades like this one reached their targets.
 
+## Learn from the paper trades
+
+```
+python -m falcon.learning report --demo   # made-up trades, needs nothing
+python -m falcon.learning report          # your closed paper trades
+```
+
+The report covers winning and losing trades, false signals, each stock, market regime and kind of evidence, the exits, and whether results are getting worse. Below 100 closed trades from 8 separate weeks it shows the numbers and says that nothing can be concluded. After that it calls a difference clear only when luck is an unlikely explanation.
+
+It only suggests what to test. It never changes a rule, a limit, a weight or a model.
+
 ## Layout
 
 | Folder | What it holds |

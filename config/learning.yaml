@@ -1,0 +1,14 @@
+# Module 24, learning from paper trades. The requirement document names what to analyse and gives
+# no numbers. These decide only what a report may conclude; no trading rule reads this file.
+
+min_trades: 100              # provisional: same as min_test_trades in config/backtest.yaml; with
+                             # fewer closed trades the report concludes nothing at all
+min_weeks: 8                 # provisional: separate weeks behind any conclusion, since trades of
+                             # one week rise and fall together
+min_group_trades: 30         # provisional: for one stock, regime or other group, and for the rest
+confidence: 0.95             # divided over all the groups that are compared (Bonferroni)
+recent_weeks: 10             # provisional: compared with everything before, to see a strategy fade;
+                             # more than min_weeks, so that a week without trades does not matter
+score_band: 10               # provisional: points
+follow_bars: 75              # provisional: 5-minute bars after an exit, one trading day
+follow_max_days: 5           # provisional: stop looking for them after this many days
