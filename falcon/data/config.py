@@ -16,6 +16,10 @@ class DataConfig(BaseModel):
     requests_per_second: Annotated[int, Field(gt=0, le=50)] = 40
     requests_per_minute: Annotated[int, Field(gt=0, le=500)] = 450
     requests_per_30_minutes: Annotated[int, Field(gt=0, le=2000)] = 1900
+    # What all programs other than `falcon.data live` may use of those together, without and
+    # with `live` running. The rest is kept for the live prices and option chains.
+    background_requests_per_30_minutes: Count = 1400
+    background_requests_beside_live: Count = 600
     request_timeout_seconds: Positive = 15
     request_attempts: Count = 5
 

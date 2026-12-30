@@ -77,6 +77,16 @@ def test_missing_data_gives_nothing():
     assert features(split, QUARTERS, as_of) is None
 
 
+def test_a_crash_during_the_session_is_kept():
+    before = np.arange(90) < 70
+    changes = {k: np.where(before, getattr(DAILY, k) * 2, getattr(DAILY, k))
+               for k in ("open", "high", "low", "close")}  # fmt: skip
+    as_of = moment(DAYS[-5])
+    assert features(replace(DAILY, **changes), QUARTERS, as_of) is None
+    changes["open"][70] = changes["high"][70] = changes["close"][69]
+    assert features(replace(DAILY, **changes), QUARTERS, as_of) is not None
+
+
 def test_an_index_has_no_volume_features():
     quarters = replace(QUARTERS, volume=np.zeros(len(QUARTERS)))
     seen = features(DAILY, quarters, moment(DAYS[-5]))

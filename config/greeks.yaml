@@ -6,7 +6,7 @@ min_days_to_expiry: 3        # provisional: closer to expiry, Greeks are unstabl
 forward_band: 0.06           # provisional: strikes this close to spot set the implied forward
 max_forward_gap: 0.05        # provisional: a larger gap from spot means spot and chain disagree
 hv_days: 20                  # provisional
-max_daily_move: 0.35         # provisional: a larger move is probably an unadjusted split
+max_daily_move: 0.35         # provisional: a larger overnight move is probably an unadjusted split
 iv_history_days: 252         # provisional: one year of sessions
 min_iv_history_days: 60      # provisional: below this, IV rank and percentile are UNKNOWN
 flow_lookback_minutes: 60    # provisional

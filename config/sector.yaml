@@ -11,7 +11,7 @@ breakout_sessions: 20           # provisional: a breakout is the highest close o
 breakout_fresh_sessions: 3      # provisional
 breakout_buffer: 0.25           # provisional: how far past the level, in usual daily moves
 min_overlap: 0.9                # provisional: share of sessions that both series must have
-max_daily_move_pct: 25          # provisional: a larger move in a stock is probably an unadjusted split
+max_daily_move_pct: 25          # provisional: a stock that opens further from the last close probably has an unadjusted split
 grace_minutes: 10               # provisional: how late the newest 15-minute bar may be
 max_lag_minutes: 30             # provisional: how far a series may end before the benchmark
 max_closed_days: 5              # provisional: the longest usual market closure

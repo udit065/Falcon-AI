@@ -4,6 +4,11 @@
 requests_per_second: 40
 requests_per_minute: 450
 requests_per_30_minutes: 1900
+# Upstox counts per token, so all running Falcon programs share one count, kept in
+# var/upstox_requests.sqlite. Programs other than `falcon.data live` may together use this much
+# of the 30-minute limit, so that a long download cannot hold up the live prices.
+background_requests_per_30_minutes: 1400 # provisional
+background_requests_beside_live: 600 # provisional: while `live` runs, which needs up to 1,300
 
 # How old data may be, in market time, before it is marked STALE.
 quote_max_age_seconds: 120 # provisional

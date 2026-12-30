@@ -36,6 +36,16 @@ def test_bad_history_is_unknown():
     assert hv([*DAILY[:-5], *split]) is None
 
 
+def test_a_crash_during_the_session_counts():
+    first = DAILY[-5]
+    crash = first.model_copy(update={"low": first.low / 2, "close": first.close / 2})
+    after = [
+        c.model_copy(update={k: getattr(c, k) / 2 for k in ("open", "high", "low", "close")})
+        for c in DAILY[-4:]
+    ]
+    assert hv([*DAILY[:-5], crash, *after]) > 1
+
+
 def test_rank_and_percentile():
     history = [0.20, 0.22, 0.24, 0.40]
     assert iv_rank(history, 0.30, 4) == pytest.approx(50)

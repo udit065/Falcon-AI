@@ -52,6 +52,8 @@ python -m falcon.pipeline account       # the paper account and its risk
 python -m falcon.pipeline halt "why"    # emergency stop: no new trades until `resume "why"`
 ```
 
+`history` and the other downloads can run beside `live`. Programs started in the same folder share one count of Upstox's request limit, so a download may pause for some minutes and says so.
+
 ## Results and company events
 
 Once a day, before the market opens:

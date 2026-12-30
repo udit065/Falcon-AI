@@ -9,6 +9,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable, Mapping, Sequence
 from datetime import date, datetime, timedelta
+from pathlib import Path
 from typing import Any
 from urllib.parse import quote as url_quote
 from urllib.parse import urlsplit
@@ -32,7 +33,7 @@ from falcon.core.config import secret
 from falcon.core.safety import SafetyViolation, assert_read_only_request
 from falcon.data.config import DataConfig
 from falcon.data.quality import Issue, QualityLog
-from falcon.data.ratelimit import RateLimiter
+from falcon.data.ratelimit import RateLimiter, SharedRateLimiter
 from falcon.data.sessions import at, is_derivative
 
 BASE = "https://api.upstox.com"
@@ -58,6 +59,8 @@ class UpstoxAuthError(UpstoxError):
 class UpstoxUnavailable(UpstoxError):
     """Upstox did not answer properly after several attempts."""
 
+REQUEST_COUNT = Path("var") / "upstox_requests.sqlite"  # beside the default database
+
 
 def _positive(value: Any) -> float | None:
     """Upstox sends 0 where there is no price, so 0 means missing."""
@@ -77,6 +80,7 @@ class UpstoxClient:
         token: str | None = None,
         transport: httpx.BaseTransport | None = None,
         limiter: RateLimiter | None = None,
+        live: bool = False,
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], datetime] = now,
     ) -> None:
@@ -90,13 +94,19 @@ class UpstoxClient:
         self._log = log
         self._sleep = sleep
         self._clock = clock
-        self._limiter = limiter or RateLimiter(
-            (
-                (config.requests_per_second, 1),
-                (config.requests_per_minute, 60),
-                (config.requests_per_30_minutes, 1800),
-            )
+        limits = (
+            (config.requests_per_second, 1),
+            (config.requests_per_minute, 60),
+            (config.requests_per_30_minutes, 1800),
         )
+        if limiter is None and transport is None:
+            limiter = SharedRateLimiter(
+                REQUEST_COUNT, limits, live=live,
+                background=config.background_requests_per_30_minutes,
+                beside_live=config.background_requests_beside_live,
+            )  # fmt: skip
+        # A transport of one's own does not reach Upstox, so it has nothing to share.
+        self._limiter = limiter or RateLimiter(limits)
         self._http = httpx.Client(
             base_url=BASE,
             headers=headers,
@@ -107,6 +117,7 @@ class UpstoxClient:
 
     def close(self) -> None:
         self._http.close()
+        self._limiter.close()
 
     def get(self, path: str, params: Mapping[str, str] | None = None) -> Any:
         """The `data` of any allowed read-only path, with the checks and limits of all others."""
@@ -158,7 +169,9 @@ class UpstoxClient:
                 )
                 raise UpstoxAuthError(f"{path}: {problem}. {advice}")
             if response.status_code == 429:
-                self._sleep(_retry_after(response))
+                pause = _retry_after(response)
+                self._limiter.pause(pause)
+                self._sleep(pause)
             elif response.status_code < 500 and response.status_code != 200:
                 raise UpstoxError(f"{path}: {problem} {_error_code(response)}".rstrip())
         raise UpstoxUnavailable(f"{path}: {problem} after {self._config.request_attempts} tries")
