@@ -10,6 +10,8 @@ import hashlib
 import json
 import multiprocessing
 import os
+import signal
+import threading
 from collections.abc import Callable, Sequence
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from datetime import date, datetime, time, timedelta
@@ -21,6 +23,7 @@ from falcon.backtest.collect import Collector, Setup, trading_days
 from falcon.backtest.config import BacktestConfig, load
 from falcon.backtest.market import AssumedUniverse, GuardedMarket, RebuiltMarket
 from falcon.backtest.past import test_stocks, without_unfinished
+from falcon.backtest.stored import StoredList, StoredMarket
 from falcon.contracts import Stock
 from falcon.core.clock import IST, now
 from falcon.core.config import CONFIG_DIR, database_url
@@ -38,7 +41,6 @@ from falcon.core.db import (
 from falcon.core.registry import engines
 from falcon.core.safety import assert_paper_only
 from falcon.data.config import load as load_data_config
-from falcon.data.market import DbMarketData
 from falcon.data.past import PastBars
 from falcon.data.sessions import at
 from falcon.strikes import SELECTOR
@@ -53,8 +55,9 @@ PACKAGE = Path(__file__).parents[1]
 def open_market(engine: Engine, cfg: BacktestConfig, assume_universe: bool):
     stored = StoredUniverse(engine)
     universe = AssumedUniverse(stored, engine) if assume_universe else stored
+    universe = StoredList(universe)
     past = PastBars(engine)
-    base = DbMarketData(engine, load_data_config(), past)
+    base = StoredMarket(engine, load_data_config(), past)
     rebuilt = RebuiltMarket(
         base, universe, engine, cfg.assumed_spread_pct, cfg.max_quote_age_minutes, past
     )
@@ -157,12 +160,22 @@ def collect(
             size, multiprocessing.get_context("spawn"),
             initializer=_start, initargs=(url, assume_universe),
         )  # fmt: skip
-        with pool:
+        others = set(multiprocessing.active_children())
+        try:
             jobs = {pool.submit(_day, d, tuple(calendar), symbols): d for d in todo}
             for count, job in enumerate(as_completed(jobs), 1):
                 day = jobs[job]
                 _save(_file(folder, day), job.result())
                 report(f"{count} of {len(todo)} days done ({day}).")
+        except BaseException:
+            # Ctrl+C, or a worker that broke: leave now. Finished days are saved, and the pool
+            # would otherwise first work through every day that is left.
+            pool.shutdown(wait=False, cancel_futures=True)
+            for worker in set(multiprocessing.active_children()) - others:
+                worker.terminate()
+            raise
+        finally:
+            pool.shutdown()
     return [s for d in days for s in _read(_file(folder, d))]
 
 
@@ -185,8 +198,20 @@ def _read(path: Path) -> list[Setup]:
 _collector: Collector | None = None  # one per worker process
 
 
+def _stop_with_parent() -> None:
+    parent = multiprocessing.parent_process()
+    if parent is not None:
+        parent.join()
+        os._exit(1)
+
+
 def _start(url: str, assume_universe: bool) -> None:
     global _collector
+    # Ctrl+C reaches every process of the window; `collect` alone decides what it means.
+    if multiprocessing.parent_process() is not None:
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        # If the test is killed, its workers must not stay behind and use up the memory.
+        threading.Thread(target=_stop_with_parent, daemon=True).start()
     assert_paper_only()
     cfg = load()
     market, universe = open_market(make_engine(url), cfg, assume_universe)

@@ -62,7 +62,7 @@ def unpack(data: bytes | None) -> np.ndarray:
 
 
 class PastBars:
-    def __init__(self, engine: Engine, keep: int = 400) -> None:
+    def __init__(self, engine: Engine, keep: int = 200) -> None:
         self._sessions = session_factory(engine)
         self._keep = keep
         self._read: OrderedDict[tuple[str, Timeframe], tuple[np.ndarray, datetime | None]] = (
@@ -73,19 +73,23 @@ class PastBars:
         self, key: str, timeframe: Timeframe, first: datetime, end: datetime
     ) -> list[PastBar]:
         """Bars that start from `first` on and before `end`, oldest first."""
-        table, received = self._table(key, timeframe)
+        table, received = self.table(key, timeframe)
         low, high = np.searchsorted(table[:, 0], (first.timestamp(), end.timestamp()))
         return self._bars(key, timeframe, table[low:high], received)
 
     def before(self, key: str, timeframe: Timeframe, as_of: datetime, count: int) -> list[PastBar]:
         """The newest `count` bars that were complete at `as_of`, oldest first."""
-        table, received = self._table(key, timeframe)
+        table, received = self.table(key, timeframe)
         high = int(np.searchsorted(table[:, 0], as_of.timestamp()))
         # At most the newest one had started but was not complete.
         found = self._bars(key, timeframe, table[max(0, high - count - 1) : high], received)
         return [b for b in found if b.data_ts <= as_of][-count:]
 
-    def _table(self, key: str, timeframe: Timeframe) -> tuple[np.ndarray, datetime | None]:
+    @staticmethod
+    def known(key: str, start: float, timeframe: Timeframe) -> float:
+        return known_at(key, datetime.fromtimestamp(start, UTC), timeframe).timestamp()
+
+    def table(self, key: str, timeframe: Timeframe) -> tuple[np.ndarray, datetime | None]:
         name = (key, timeframe)
         if name in self._read:
             self._read.move_to_end(name)

@@ -67,6 +67,8 @@ def weekdays(first, last):
 class Upstox:
     """STAYS is still in F&O, LEFT was removed after October, NEVER was never in it."""
 
+    times = ("09:15", "09:20", "15:25")
+
     def __init__(self):
         self.asked = []
         self.fail = None
@@ -112,7 +114,7 @@ class Upstox:
             last = min(last, date(year, month, day))
         price = 100 / self.split.get(key, 1) if "NSE_FO" not in key or "FUT" in key else 7
         volume = 20 if key == KEYS["STAYS"] else 10
-        times = ["09:15"] if unit in ("days/1", "day") else ["09:15", "09:20", "15:25"]
+        times = ["09:15"] if unit in ("days/1", "day") else self.times
         rows = [
             # Nothing traded at 09:20, and the first open interest is unknown.
             [f"{d}T{t}:00+05:30", price, price, price, price, 0 if t == "09:20" else volume,

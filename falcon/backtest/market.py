@@ -7,13 +7,14 @@ when no option chain was recorded. `AssumedUniverse` fills in stock lists that n
 
 from __future__ import annotations
 
-from collections import OrderedDict
-from collections.abc import Hashable, Sequence
-from datetime import date, datetime, timedelta
-from typing import Any
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
 
+import numpy as np
 from sqlalchemy import Engine, func, select
 
+from falcon.backtest.stored import Recent
 from falcon.contracts import (
     Candle,
     Contract,
@@ -43,23 +44,6 @@ class LookAheadError(RuntimeError):
     """The data source answered with something that was not known yet."""
 
 
-class _Recent:
-    """A small cache that forgets what was used longest ago."""
-
-    def __init__(self, size: int) -> None:
-        self._size = size
-        self._items: OrderedDict[Hashable, Any] = OrderedDict()
-
-    def get(self, key: Hashable, make) -> Any:
-        if key in self._items:
-            self._items.move_to_end(key)
-            return self._items[key]
-        value = self._items[key] = make()
-        if len(self._items) > self._size:
-            self._items.popitem(last=False)
-        return value
-
-
 class GuardedMarket:
     """Follows `MarketData`. Answers are kept, because many simulated trades share prices.
 
@@ -68,10 +52,17 @@ class GuardedMarket:
 
     def __init__(self, source: MarketData) -> None:
         self._source = source
-        self._candles = _Recent(400)
-        self._quotes = _Recent(20_000)
-        self._chains = _Recent(400)
-        self._external = _Recent(400)
+        self._candles = Recent(400)
+        self._quotes = Recent(20_000)
+        self._chains = Recent(400)
+        self._external = Recent(400)
+
+    def forget(self) -> None:
+        """Frees the memory of what the last stock needed. Answers do not change."""
+        for kept in (self._candles, self._quotes, self._chains):
+            kept.clear()
+        if hasattr(self._source, "forget"):
+            self._source.forget()
 
     def candles(
         self, instrument_key: str, timeframe: Timeframe, as_of: datetime, limit: int
@@ -85,10 +76,10 @@ class GuardedMarket:
                 raise LookAheadError(f"{instrument_key} {timeframe}: a bar from after {as_of}")
             # The shared clock closes the daily bar at 15:30, but since August 2026 the
             # official close is known only after the closing auction.
-            kept[:] = [
-                limit,
-                tuple(c for c in found if known_at(instrument_key, c.start, timeframe) <= as_of),
-            ]
+            count = len(found)  # Oldest first, so only the last ones can be too new.
+            while count and known_at(instrument_key, found[count - 1].start, timeframe) > as_of:
+                count -= 1
+            kept[:] = [limit, tuple(found[:count])]
         return kept[1][-limit:]
 
     def quote(self, instrument_key: str, as_of: datetime) -> Quote | None:
@@ -161,6 +152,12 @@ def _check_chain(chain: OptionChain, as_of: datetime) -> None:
         _check(leg.quote.provenance, as_of)
 
 
+@dataclass(frozen=True, slots=True)
+class _Traded:
+    bars: list[tuple[float, float, float | None, datetime]]  # close, volume, interest, known at
+    interest_before: float | None
+
+
 class RebuiltMarket:
     """The stored market, with option quotes and chains made from 5-minute option candles
     where none were recorded at the time.
@@ -185,9 +182,17 @@ class RebuiltMarket:
         self._sessions = session_factory(engine)
         self._half = spread_pct / 200
         self._max_age = max_age_minutes * 60
-        self._days = _Recent(64)
-        self._terms = _Recent(200)
+        self._days = Recent(64)
+        self._terms = Recent(200)
         self._symbols: dict[str, str] = {}  # option key to stock symbol
+
+    def forget(self) -> None:
+        self._days.clear()
+        self._terms.clear()
+        self._symbols.clear()
+        for part in (self._base, self._universe):
+            if hasattr(part, "forget"):
+                part.forget()
 
     def candles(self, instrument_key, timeframe, as_of, limit):
         return self._base.candles(instrument_key, timeframe, as_of, limit)
@@ -245,86 +250,77 @@ class RebuiltMarket:
         symbol = self._symbols.get(key)
         return self._listed(symbol, day).get(key) if symbol else None
 
-    def _day(
-        self, symbol: str, expiry: date, day: date
-    ) -> tuple[dict[str, list[CandleRow]], dict[str, float | None]]:
-        """The day's bars of every option of one expiry, and the open interest of the day before."""
+    def _day(self, symbol: str, expiry: date, day: date) -> dict[str, _Traded]:
+        """What every option of one expiry traded that day, and its open interest before."""
 
-        def read():
+        def read() -> dict[str, _Traded]:
             keys = [k for k, c in self._listed(symbol, day).items() if c.expiry == expiry]
-            first = at(day, SESSION_OPEN)
-            bars: dict[str, list[CandleRow]] = {}
-            five = CandleRow.timeframe == Timeframe.M5.value
+            opening = at(day, SESSION_OPEN)
+            first, week, end = (
+                opening, opening - timedelta(days=7), opening + timedelta(hours=12)
+            )  # fmt: skip
+            c = CandleRow
+            query = (
+                select(c.instrument_key, c.start, c.close, c.volume, c.oi, c.data_ts)
+                .where(
+                    c.instrument_key.in_(keys), c.timeframe == Timeframe.M5.value,
+                    c.start >= week, c.start < end,
+                )
+                .order_by(c.start)
+            )  # fmt: skip
+            bars: dict[str, dict[datetime, tuple]] = {key: {} for key in keys}
+            before: dict[str, float | None] = {}
+            times: dict[float, tuple[datetime, datetime]] = {}
             with self._sessions() as session:
-                rows = session.scalars(
-                    select(CandleRow)
-                    .where(
-                        CandleRow.instrument_key.in_(keys),
-                        five,
-                        CandleRow.start >= first,
-                        CandleRow.start < first + timedelta(hours=12),
-                    )
-                    .order_by(CandleRow.start)
-                )
-                for row in rows:
-                    bars.setdefault(row.instrument_key, []).append(row)
-                newest = (
-                    select(CandleRow.instrument_key, func.max(CandleRow.start).label("start"))
-                    .where(
-                        CandleRow.instrument_key.in_(keys),
-                        five,
-                        CandleRow.start < first,
-                        CandleRow.start >= first - timedelta(days=7),
-                    )
-                    .group_by(CandleRow.instrument_key)
-                    .subquery()
-                )
-                before = session.execute(
-                    select(CandleRow.instrument_key, CandleRow.oi).join(
-                        newest,
-                        (CandleRow.instrument_key == newest.c.instrument_key)
-                        & (CandleRow.start == newest.c.start),
-                    ).where(five)
-                ).all()  # fmt: skip
-            last_oi = {key: oi for key, oi in before}
+                for key, start, *values in session.execute(query):
+                    if start < first:
+                        before[key] = values[2]
+                    else:
+                        bars[key][start] = tuple(values)
             for key in keys if self._past is not None else ():
-                packed = self._past.between(
-                    key, Timeframe.M5, first - timedelta(days=7), first + timedelta(hours=12)
-                )
-                today = {r.start: r for r in packed if r.start >= first}
-                if today:
-                    today |= {r.start: r for r in bars.get(key, ())}
-                    bars[key] = [today[start] for start in sorted(today)]
-                earlier = [r for r in packed if r.start < first]
-                if earlier and key not in last_oi:
-                    last_oi[key] = earlier[-1].oi
-            return bars, last_oi
+                table, _ = self._past.table(key, Timeframe.M5)
+                low, high = np.searchsorted(table[:, 0], (first.timestamp(), end.timestamp()))
+                own = bars[key]
+                for start, *_, close, volume, oi in table[low:high].tolist():
+                    if start not in times:  # The same for every option.
+                        begins = datetime.fromtimestamp(start, UTC)
+                        times[start] = begins, known_at(key, begins, Timeframe.M5)
+                    begins, known = times[start]
+                    if begins not in own:  # A bar stored by itself wins.
+                        own[begins] = (close, volume, None if oi != oi else oi, known)
+                if key not in before and low and table[low - 1, 0] >= week.timestamp():
+                    oi = float(table[low - 1, 6])
+                    before[key] = None if oi != oi else oi
+            return {
+                key: _Traded([own[start] for start in sorted(own)], before.get(key))
+                for key, own in bars.items()
+            }
 
         return self._days.get((symbol, expiry, day), read)
 
     def _leg(self, contract: Contract, as_of: datetime) -> OptionLeg | None:
         day = as_of.astimezone(IST).date()
-        bars, before = self._day(contract.symbol, contract.expiry, day)
-        known = [b for b in bars.get(contract.instrument_key, ()) if b.data_ts <= as_of]
+        traded = self._day(contract.symbol, contract.expiry, day).get(contract.instrument_key)
+        known = [b for b in traded.bars if b[3] <= as_of] if traded else []
         if not known:
             return None
-        last = known[-1]
-        half = max(last.close * self._half, contract.tick_size / 2)
-        status = freshness("NSE_FO|", last.data_ts, as_of, self._max_age)
-        bid = last.close - half
+        price, _, interest, seen = known[-1]
+        half = max(price * self._half, contract.tick_size / 2)
+        status = freshness("NSE_FO|", seen, as_of, self._max_age)
+        bid = price - half
         quote = Quote(
-            instrument_key=contract.instrument_key, ltp=last.close,
-            bid=bid if bid > 0 else None, ask=last.close + half,
+            instrument_key=contract.instrument_key, ltp=price,
+            bid=bid if bid > 0 else None, ask=price + half,
             bid_qty=contract.lot_size if bid > 0 else None, ask_qty=contract.lot_size,
-            volume=sum(b.volume for b in known), oi=last.oi,
+            volume=sum(b[1] for b in known), oi=interest,
             provenance=Provenance(
-                source=REBUILT, data_ts=last.data_ts, received_ts=as_of, status=status
+                source=REBUILT, data_ts=seen, received_ts=as_of, status=status
             ),
         )  # fmt: skip
         quality = quote.provenance.model_copy(update={"quality": quote_score(quote) / 2})
         return OptionLeg(
             contract=contract, quote=quote.model_copy(update={"provenance": quality}),
-            prev_oi=before.get(contract.instrument_key),
+            prev_oi=traded.interest_before,
         )  # fmt: skip
 
     def _rebuild(self, symbol: str, expiry: date, as_of: datetime) -> OptionChain | None:
