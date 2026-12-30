@@ -13,19 +13,19 @@ from datetime import datetime, timedelta
 import altair as alt
 import pandas as pd
 import streamlit as st
+from streamlit import config as streamlit_config
 
 from falcon.contracts import Bias, Decision, Signal
 from falcon.core.clock import now as clock_now
 from falcon.core.config import load_env, secret
 from falcon.core.db import make_engine
 from falcon.core.safety import LIVE_TRADING, SafetyViolation, assert_paper_only
-from falcon.dashboard import outside, views
+from falcon.dashboard import look, outside, views
 from falcon.dashboard.read import Reader, Scan, made_up
 from falcon.global_markets.__main__ import NOTICE  # the credit that the sources ask for
 from falcon.learning import Report
 
 DATABASE = "FALCON_DASHBOARD_DATABASE"  # set by the launcher for the demonstration only
-CALL, PUT = "#257de0", "#f47230"  # calls and puts keep these colours on every chart
 BADGE = {
     Decision.BUY_CE: ("green", "▲"), Decision.BUY_PE: ("red", "▼"), Decision.HOLD: ("blue", "■"),
     Decision.EXIT: ("orange", "✕"), Decision.WATCH: ("orange", "◉"),
@@ -105,6 +105,23 @@ def now() -> datetime:
     return found.as_of + timedelta(minutes=1) if demo() and found else clock_now()
 
 
+def theme() -> str:
+    return look.LIGHT if st.get_option("theme.base") == look.LIGHT else look.DARK
+
+
+def theme_button() -> None:
+    """The theme belongs to the whole dashboard, which only its owner opens."""
+    other = look.LIGHT if theme() == look.DARK else look.DARK
+    _, right = st.columns([6, 1])
+    icon = "☀️" if other == look.LIGHT else "🌙"
+    if right.button(f"{icon} {other.capitalize()}", key="theme", help=f"Use the {other} theme",
+                    width="stretch"):  # fmt: skip
+        look.choose(other)
+        for name, value in look.options(other).items():
+            streamlit_config.set_option(name, value)
+        st.rerun()  # The page gets its colours when a run starts.
+
+
 def table(frame: pd.DataFrame, empty: str, **options):
     if frame.empty:
         st.info(empty)
@@ -180,7 +197,7 @@ def overview(found: Scan) -> None:
         )
         st.altair_chart(
             (
-                bars.mark_bar(color=CALL, size=18, cornerRadiusEnd=4)
+                bars.mark_bar(color=look.CALL[theme()], size=18, cornerRadiusEnd=4)
                 + bars.mark_text(align="left", dx=5, color="gray").encode(text="Stocks:Q")
             ).properties(height=130)
         )
@@ -335,6 +352,7 @@ def stock(found: Scan) -> None:
 
 
 def price_chart(prices) -> None:
+    blue = look.CALL[theme()]
     # Numbered bars, so that nights and weekends leave no holes.
     frame = pd.DataFrame(
         {"bar": range(len(prices)), "Time": [views.when(p.data_ts) for p in prices],
@@ -349,14 +367,11 @@ def price_chart(prices) -> None:
         y=alt.Y("Price:Q", title=None, scale=alt.Scale(zero=False)),
         tooltip=["Time", alt.Tooltip("Price:Q", format=".2f")],
     )  # fmt: skip
-    points = base.mark_point(size=70, filled=True, color=CALL).encode(
+    points = base.mark_point(size=70, filled=True, color=blue).encode(
         opacity=alt.condition(hover, alt.value(1), alt.value(0))
     )
-    st.altair_chart(
-        (base.mark_line(color=CALL, strokeWidth=2) + points.add_params(hover)).properties(
-            height=280
-        )
-    )
+    chart = base.mark_line(color=blue, strokeWidth=2) + points.add_params(hover)
+    st.altair_chart(chart.properties(height=280))
 
 
 def smc(found: Scan) -> None:
@@ -399,7 +414,7 @@ def option_chain(found: Scan) -> None:
                 y=alt.Y("Open interest:Q", title=None, axis=alt.Axis(format="~s")),
                 color=alt.Color(
                     "Type:N",
-                    scale=alt.Scale(range=[CALL, PUT]),
+                    scale=alt.Scale(range=[look.CALL[theme()], look.PUT[theme()]]),
                     legend=alt.Legend(orient="top", title=None),
                 ),
                 tooltip=["Type", "Strike", alt.Tooltip("Open interest:Q", format=",.0f")],
@@ -741,6 +756,7 @@ def health(found: Scan | None) -> None:
 
 def page(show, title: str, icon: str, path: str, needs_scan: bool = True) -> st.Page:
     def run() -> None:
+        theme_button()
         found = scan()
         banner(found)
         if found is None and needs_scan:

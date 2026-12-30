@@ -50,7 +50,7 @@ Without a laptop, [a rented Linux server](docs/SERVER.md) does the same.
 python -m falcon.dashboard          # add --demo to see the made-up stocks again
 ```
 
-It opens in the browser and can be reached only from your own computer. Until a real scan is stored it shows made-up stocks, under a red banner that says so.
+It opens in the browser and can be reached only from your own computer. Until a real scan is stored it shows made-up stocks, under a red banner that says so. It is dark at first; the button at the top right of every page switches to the light theme and back, and the choice is kept.
 
 ## Telegram alerts
 

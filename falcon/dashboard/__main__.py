@@ -21,6 +21,7 @@ from pathlib import Path
 from falcon.core.config import load_env
 from falcon.core.db import make_engine
 from falcon.core.safety import assert_paper_only
+from falcon.dashboard.look import chosen, options
 from falcon.dashboard.read import Reader
 
 HOST = "127.0.0.1"
@@ -51,7 +52,7 @@ def command(port: int) -> list[str]:
         # Without headless, Streamlit first asks for an email address in the window.
         "--server.headless", "true", "--browser.gatherUsageStats", "false",
         "--client.toolbarMode", "minimal", "--server.fileWatcherType", "none",
-        "--theme.primaryColor", "#257de0",
+        *(part for name, value in options(chosen()).items() for part in (f"--{name}", value)),
     ]  # fmt: skip
 
 
@@ -68,18 +69,18 @@ def main(arguments: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m falcon.dashboard")
     parser.add_argument("--demo", action="store_true", help="show made-up stocks")
     parser.add_argument("--no-browser", action="store_true", help="do not open the browser")
-    options = parser.parse_args(arguments)
+    asked = parser.parse_args(arguments)
     load_env()
     assert_paper_only()
     environment = {k: v for k, v in os.environ.items() if k != DATABASE}
-    if options.demo or not has_scan():
+    if asked.demo or not has_scan():
         from falcon.dashboard import demo  # The whole scanner; not needed otherwise.
 
         print("Preparing the demonstration with made-up stocks. This takes about half a minute.")
         environment[DATABASE] = demo.database()
     port = free_port()
     print(f"Falcon AI is open at http://localhost:{port}. Close this window to stop it.")
-    if not options.no_browser:
+    if not asked.no_browser:
         threading.Thread(target=_open_when_ready, args=(port,), daemon=True).start()
     try:
         return subprocess.run(command(port), env=environment).returncode
