@@ -11,6 +11,7 @@ from falcon.contracts import (
     Decision,
     Evidence,
     OptionType,
+    Probability,
     Provenance,
     Signal,
     TradePlan,
@@ -122,3 +123,12 @@ def test_a_trap_report_lists_every_check_once():
 def test_a_clear_check_cannot_block():
     with pytest.raises(ValidationError, match="cannot block"):
         TrapFinding(kind=TrapKind.IV_SPIKE, state=TrapState.CLEAR, blocks=True, detail="x")
+
+
+def test_a_probability_is_possible_and_its_extra_figures_are_optional():
+    known = dict(stop_loss=0.4, expected_pnl_per_lot=100, expected_holding_days=2,
+                 calibrated=True, sample_size=500)  # fmt: skip
+    chance = Probability(target1=0.5, target2=0.3, **known)
+    assert chance.expectancy_r is None and chance.expected_move_pct is None
+    with pytest.raises(ValidationError, match="Target 2"):
+        Probability(target1=0.3, target2=0.5, **known)
