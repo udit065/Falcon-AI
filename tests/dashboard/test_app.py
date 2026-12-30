@@ -7,7 +7,7 @@ import pytest
 from falcon.core.db import create_all, make_engine
 from falcon.core.registry import engines
 from falcon.dashboard import __main__ as launcher
-from falcon.dashboard import demo
+from falcon.dashboard import demo, look
 from falcon.dashboard.read import Reader, made_up
 from falcon.decision import DecisionEngine
 from falcon.pipeline.config import load
@@ -146,3 +146,34 @@ def test_the_launcher_serves_this_computer_only():
     command = launcher.command(8501)
     assert command[command.index("--server.address") + 1] == "127.0.0.1"
     assert command[command.index("--browser.gatherUsageStats") + 1] == "false"
+
+
+def test_it_starts_dark_and_the_button_switches_and_is_remembered(testing, stored, monkeypatch):
+    monkeypatch.setenv(launcher.DATABASE, stored)
+
+    def started():
+        command = launcher.command(8501)
+        return command[command.index("--theme.base") + 1]
+
+    assert started() == "dark"
+    from streamlit import config
+
+    before = {name: config.get_option(name) for name in look.options(look.DARK)}
+    try:
+        shown = testing.from_file(APP, default_timeout=60).run()
+        for label, theme in (("☀️ Light", "light"), ("🌙 Dark", "dark")):
+            assert shown.button(key="theme").label == label
+            shown.button(key="theme").click().run()
+            assert not shown.exception
+            assert started() == theme == config.get_option("theme.base")
+    finally:
+        for name, value in before.items():
+            config.set_option(name, value)
+
+
+@pytest.mark.parametrize("text", ["", "{broken", "[]", '{"theme": "pink"}', '{"theme": []}'])
+def test_a_damaged_choice_means_dark(tmp_path, monkeypatch, text):
+    monkeypatch.chdir(tmp_path)
+    look.CHOICE.parent.mkdir()
+    look.CHOICE.write_text(text)
+    assert look.chosen() == look.DARK
