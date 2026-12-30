@@ -6,7 +6,7 @@ import asyncio
 import json
 import random
 import uuid
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -116,9 +116,13 @@ class LiveFeed:
         self._mark_holes()
         why = "closed"
         try:
-            await socket.send(self._subscription())
+            asked = self.keys
+            await socket.send(self._subscription(asked))
             quiet_since = self._clock()
             while not stop.is_set():
+                if len(self.keys) > len(asked):
+                    await socket.send(self._subscription(self.keys[len(asked) :]))
+                    asked = self.keys
                 try:
                     message = await asyncio.wait_for(socket.recv(), 1)
                 except TimeoutError:
@@ -142,12 +146,26 @@ class LiveFeed:
             except Exception:  # noqa: S110 - it is already gone.
                 pass
 
-    def _subscription(self) -> bytes:
+    def follow(self, keys: Iterable[str]) -> None:
+        """Add instruments while the feed runs, such as an option that was just bought.
+
+        They stay until the feed ends. Call it from the feed's own event loop.
+        """
+        new = [k for k in dict.fromkeys(keys) if k not in self.keys]
+        room = self._config.feed_max_instruments - len(self.keys)
+        for key in new[room:]:
+            self._log.add(Issue.SILENT, FEED, key, why="the feed is full")
+        self.keys += tuple(new[:room])
+        ready = slot(self._clock()) + FIVE_MINUTES + _FILL_DELAY
+        for key in new[:room]:
+            self._holes[key] = ready
+
+    def _subscription(self, keys: Sequence[str]) -> bytes:
         return json.dumps(
             {
                 "guid": uuid.uuid4().hex[:20],
                 "method": "sub",
-                "data": {"mode": "full", "instrumentKeys": list(self.keys)},
+                "data": {"mode": "full", "instrumentKeys": list(keys)},
             }
         ).encode()  # Upstox accepts binary frames only.
 

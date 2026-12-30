@@ -12,6 +12,8 @@ from falcon.testing import FakeMarket
 class DemoMarket:
     """Joins `FakeMarket`s, which hold one stock each, behind both interfaces."""
 
+    FALLING = frozenset({"DEMODOWN"})
+
     def __init__(self, markets: Sequence[FakeMarket]) -> None:
         self.markets = {m.stock.symbol: m for m in markets}
         self.end = max(m.end for m in markets)
@@ -26,6 +28,17 @@ class DemoMarket:
                 FakeMarket("DEMOWILD", volatility=0.6, seed=4),
                 FakeMarket("DEMOSTALE", trend=0.004, stale_minutes=60, seed=5),
                 FakeMarket("DEMOEMPTY", missing=frozenset({"candles", "quote", "chain"})),
+            ]
+        )
+
+    @classmethod
+    def trading(cls) -> DemoMarket:
+        """For the paper trading demo: short, because the options sit around the first price."""
+        kinds = [("DEMOUP", 0.006), ("DEMODOWN", -0.006), ("DEMOSLOW", 0.0), ("DEMOTRAP", -0.004)]
+        return cls(
+            [
+                FakeMarket(name, trend=trend, seed=seed, days=30)
+                for seed, (name, trend) in enumerate(kinds, 11)
             ]
         )
 

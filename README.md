@@ -58,6 +58,18 @@ BUY CE and BUY PE stay switched off until three things exist: a minimum score th
 
 The paper capital and every risk limit are in `config/risk.yaml`.
 
+## Trade on paper
+
+```
+python -m falcon.pipeline trade --demo  # made-up BUY signals, needs nothing; takes about a minute
+python -m falcon.pipeline trade         # beside `falcon.data live`; leave it running
+python -m falcon.pipeline trades        # open and closed paper trades, after charges
+```
+
+`trade` buys on paper when a BUY signal is valid and the risk check allows it, then watches the stop, targets, holding time, expiry, IV, time decay and evidence. It sells in parts at the targets and only ever raises the stop. Because BUY signals are still switched off, it does nothing on real data yet.
+
+Stopping it loses nothing. The next start goes through the prices of the time it was off, so a stop that was hit in between still counts. Exit rules are in `config/management.yaml`, fills and charges in `config/paper.yaml`; their numbers are starting points, not tested ones.
+
 ## Test on the past
 
 ```
