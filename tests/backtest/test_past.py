@@ -16,7 +16,16 @@ from sqlalchemy import func, select
 from falcon.backtest import backup as backups
 from falcon.backtest.backup import Backup, BackupError, check_private, restore
 from falcon.backtest.market import RebuiltMarket
-from falcon.backtest.past import PastLoader, Stopped, basis, members, monthly, without_unfinished
+from falcon.backtest.past import (
+    PastLoader,
+    Stopped,
+    basis,
+    members,
+    monthly,
+    without_unfinished,
+)
+from falcon.backtest.past import test_stocks as select_stocks
+from falcon.backtest.trades import _grid
 from falcon.contracts import Candle, Timeframe
 from falcon.core.clock import IST
 from falcon.core.db import Contract as ContractRow
@@ -32,7 +41,8 @@ from falcon.data.config import DataConfig
 from falcon.data.history import History
 from falcon.data.market import DbMarketData
 from falcon.data.past import PastBars, pack, unpack
-from falcon.data.quality import QualityLog
+from falcon.data.quality import QualityLog, candle_problem
+from falcon.data.sessions import known_at
 from falcon.data.store import Store
 from falcon.data.upstox import UpstoxAuthError, UpstoxClient
 from falcon.universe import StoredUniverse
@@ -252,6 +262,39 @@ def test_loads_lists_contracts_and_prices(desk):
     assert chain.legs[0].prev_oi == 900
     quote = rebuilt.quote(key, moment)
     assert quote.bid < 7 < quote.ask and "rebuilt" in quote.provenance.source
+
+
+def test_the_first_test_uses_stocks_chosen_before_it(desk):
+    first, stocks = select_stocks(desk.engine, 1)
+    assert stocks == []
+    desk.load()
+    first, stocks = select_stocks(desk.engine, 1)
+    assert first == FIRST + timedelta(days=1) and stocks == ["STAYS"]  # It trades twice as much.
+    assert select_stocks(desk.engine, 50)[1] == ["STAYS", "LEFT"]
+
+
+def test_stocks_of_the_first_test_are_loaded_before_the_others(desk, monkeypatch):
+    monkeypatch.setattr("falcon.backtest.past.test_stocks", lambda engine: (FIRST, ["LEFT"]))
+    desk.load()
+    asked = [p for p in desk.upstox.asked if "5minute" in p]
+    left = [i for i, p in enumerate(asked) if "|L" in p]
+    assert left == list(range(len(left)))
+
+
+def test_options_are_followed_until_they_stop_trading():
+    key, received = "NSE_FO|1", datetime(2026, 12, 25, tzinfo=IST)
+
+    def kept(day, hour, minute):
+        start = datetime(2026, *day, hour, minute, tzinfo=IST)
+        bar = candle(start.date(), 5).model_copy(update={"start": start, "timeframe": Timeframe.M5})
+        return candle_problem(key, bar, known_at(key, start, Timeframe.M5), received) is None
+
+    assert kept((7, 30), 15, 25) and not kept((7, 30), 15, 30)
+    assert kept((9, 15), 15, 35) and not kept((9, 15), 15, 40)
+    assert kept((12, 8), 15, 40) and not kept((12, 8), 15, 45)
+    for day, last in (((7, 30), "15:30"), ((9, 15), "15:40"), ((12, 8), "15:45")):
+        moments = list(_grid([date(2026, *day)], datetime(2026, *day, 12, tzinfo=IST)))
+        assert moments[-1].strftime("%H:%M") == last
 
 
 def test_a_second_run_asks_for_no_contract_again(desk):

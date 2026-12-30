@@ -20,13 +20,14 @@ from sqlalchemy import Engine, func, select
 from falcon.backtest.collect import Collector, Setup, trading_days
 from falcon.backtest.config import BacktestConfig, load
 from falcon.backtest.market import AssumedUniverse, GuardedMarket, RebuiltMarket
-from falcon.backtest.past import without_unfinished
+from falcon.backtest.past import test_stocks, without_unfinished
 from falcon.contracts import Stock
 from falcon.core.clock import IST, now
 from falcon.core.config import CONFIG_DIR, database_url
 from falcon.core.db import (
     CandleRow,
     ChainSnapshot,
+    Contract,
     ModelRow,
     PastBarsRow,
     UniverseMember,
@@ -44,6 +45,8 @@ from falcon.strikes import SELECTOR
 from falcon.traps import DETECTOR
 from falcon.universe import StoredUniverse
 
+# A trade ends at the latest a week after its contract, which is at most 45 days away.
+LONGEST_TRADE = timedelta(days=60)
 PACKAGE = Path(__file__).parents[1]
 
 
@@ -58,9 +61,11 @@ def open_market(engine: Engine, cfg: BacktestConfig, assume_universe: bool):
     return GuardedMarket(rebuilt), universe
 
 
-def fingerprint(engine: Engine, last: date, *parts: object) -> str:
+def fingerprint(
+    engine: Engine, last: date, symbols: Sequence[str] | None, *parts: object
+) -> str:
     """Changes with the code, the settings, the approved models and the data up to `last`."""
-    digest = hashlib.sha256(json.dumps([str(p) for p in parts]).encode())
+    digest = hashlib.sha256(json.dumps([str(p) for p in (symbols, *parts)]).encode())
     files = [*sorted(PACKAGE.rglob("*.py")), *sorted(CONFIG_DIR.glob("*.yaml"))]
     for file in files:
         digest.update(file.name.encode() + file.read_bytes())
@@ -71,12 +76,26 @@ def fingerprint(engine: Engine, last: date, *parts: object) -> str:
                 select(func.count(), func.max(table.received_ts)).where(table.data_ts <= end)
             ).one()
             digest.update(repr(tuple(row)).encode())
-        loaded = select(func.count(), func.max(PastBarsRow.received_ts))
+        # Only the tested stocks: `past` may still be loading others.
+        loaded = select(func.count(), func.max(PastBarsRow.received_ts)).join(
+            Contract, Contract.instrument_key == PastBarsRow.instrument_key
+        )
+        if symbols:
+            loaded = loaded.where(Contract.symbol.in_(symbols))
         digest.update(repr(tuple(session.execute(loaded).one())).encode())
         # The AI engine answers with the approved models, so another model is another result.
         approved = select(ModelRow.id).where(ModelRow.approved_at.is_not(None))
         digest.update(repr(sorted(session.scalars(approved))).encode())
     return digest.hexdigest()[:16]
+
+
+def chosen_beforehand() -> tuple[date, list[str]]:
+    engine = make_engine(database_url())
+    create_all(engine)
+    try:
+        return test_stocks(engine)
+    finally:
+        engine.dispose()
 
 
 def stored_setups(
@@ -95,8 +114,11 @@ def stored_setups(
         for stock in universe.stocks(last - timedelta(days=back)):
             if not symbols or stock.symbol in symbols:
                 probe.setdefault(stock.symbol, stock)
-    # Trades may end after the last tested day, so the calendar goes on to today.
-    calendar = trading_days(market, list(probe.values()), first, today)
+    # Trades may end after the last tested day, so the calendar goes on. Not always to today:
+    # each new day would have an old test start from the beginning after a stop.
+    calendar = trading_days(
+        market, list(probe.values()), first, min(today, last + LONGEST_TRADE)
+    )
     wanted = [d for d in calendar if d <= last]
     days = [d for d in wanted if universe.stocks(d)]
     listed = len(days)

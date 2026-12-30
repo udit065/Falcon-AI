@@ -50,6 +50,12 @@ def test_too_few_days_prove_nothing(count):
     assert any("Too few trading days" in reason for reason in found.against)
 
 
+def test_stocks_picked_by_hand_support_nothing():
+    found = named(validate(market(0.6), DAYS, CFG, picked=True))
+    assert not found.supported and len(found.against) == 1
+    assert "picked by hand" in found.against[0]
+
+
 def test_a_real_edge_is_supported():
     found = named(validate(market(0.6), DAYS, CFG))
     assert found.against == []

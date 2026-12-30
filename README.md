@@ -150,11 +150,12 @@ python -m falcon.backtest backup                        # copy it to a private G
 python -m falcon.backtest restore                       # and back into an empty database
 ```
 
-It needs an Upstox account on the Plus plan; the read-only Analytics Token in `.env` is enough. It loads the F&O stock list of every past day, including stocks that NSE has removed since, then the stocks' prices, then futures and options: the newest six expiries first, and in them the most traded stocks first. Everything takes days, so stop it whenever you like: it goes on where it stopped. It uses only requests that live prices and scans leave over, and stops at 25% battery or below 3 GB of free disk space.
+It needs an Upstox account on the Plus plan; the read-only Analytics Token in `.env` is enough. It loads the F&O stock list of every past day, including stocks that NSE has removed since, then the stocks' prices, then futures and options: first since 2024 for the 50 stocks of the first test, then for all others, newest six expiries first. Everything takes days, so stop it whenever you like: it goes on where it stopped. It uses only requests that live prices and scans leave over, and stops at 25% battery or below 3 GB of free disk space.
 
 What to know about this data:
 
-- A day can be tested once all options of all stocks for that day are loaded. Until then a backtest leaves it out, because testing only the most traded stocks would flatter the result. The AI models need no options, so they can be trained once step 2 of 3 is done.
+- `python -m falcon.backtest run --from 2024-10-04 --test-stocks` tests the 50 stocks that were traded most before the first day of the data. They were chosen by what was known then, so the choice does not flatter the result, but it says nothing about other stocks. Names typed by hand are for a first look: such a run never supports a strategy.
+- Without `--test-stocks`, a day can be tested once all options of all stocks for that day are loaded. Until then a backtest leaves it out. The AI models need no options, so they can be trained once step 2 of 3 is done.
 - It has 5-minute prices, volume and open interest, but no bid or ask. Spreads are assumed.
 - An open interest of 0 is stored as unknown. In old contracts many are 0 where that cannot be true.
 - A stock that was delisted, merged or got a new ISIN may be missing from the old lists.

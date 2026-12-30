@@ -99,8 +99,8 @@ def test_finished_days_are_kept_and_a_changed_setting_starts_again(tmp_path):
     assert not list(tmp_path.glob("*.part"))
     engine = make_engine("sqlite://")
     create_all(engine)
-    assert fingerprint(engine, DAY, "a") == fingerprint(engine, DAY, "a")
-    assert fingerprint(engine, DAY, "a") != fingerprint(engine, DAY, "b")
+    assert fingerprint(engine, DAY, None, "a") == fingerprint(engine, DAY, None, "a")
+    assert fingerprint(engine, DAY, None, "a") != fingerprint(engine, DAY, None, "b")
     engine.dispose()
 
 
