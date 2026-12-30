@@ -7,6 +7,7 @@ import pytest
 from falcon.contracts import Greeks, OptionType
 from falcon.greeks.chain import analyse, cross_check, forecast_check
 from falcon.greeks.config import GreeksConfig
+from falcon.greeks.pricing import greeks, years_to_expiry
 from falcon.testing import FakeMarket
 
 _spec = importlib.util.spec_from_file_location(
@@ -108,6 +109,28 @@ def test_plausible_exchange_greeks_are_kept_and_others_replaced():
     bad = run(Altered(lambda leg, *_: feed(leg, 100)))
     assert bad.legs[k].greeks.origin == "model"
     assert any("disagree" in w for w in bad.warnings)
+
+
+def test_decay_includes_interest_even_when_exchange_greeks_are_kept():
+    """Upstox's theta, found on real data, is the one for a zero interest rate."""
+
+    def zero_rate(leg, _, chain):
+        c = leg.contract
+        years = years_to_expiry(c.expiry, chain.provenance.data_ts)
+        g = greeks(OptionType(c.kind), chain.spot, c.strike, years, 1e-9, 0.25)
+        return leg.model_copy(update={"greeks": g.model_copy(update={"origin": "exchange_feed"})})
+
+    market = Altered(zero_rate)
+    raw = market.chain("TESTCO", market.expiry, market.end)
+    result = run(market)
+    for kind in OptionType:
+        k = result.by_delta(kind, 0.5)
+        feed, ours = raw.leg(*k).greeks, result.legs[k].greeks
+        model = greeks(kind, result.effective_spot, k[0], result.years, result.rate, result.iv(k))
+        assert ours.origin == "exchange_feed" and ours.delta == feed.delta
+        assert ours.theta == pytest.approx(model.theta)
+        assert (abs(feed.theta) < abs(ours.theta)) == (kind is CE)
+        assert abs(feed.theta / ours.theta - 1) > 0.08
 
 
 def smile(leg, chain):

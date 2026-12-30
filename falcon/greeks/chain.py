@@ -92,8 +92,8 @@ def analyse(
 ) -> ChainAnalysis | str:
     """The chain with Greeks on every usable leg, or the reason it cannot be analysed.
 
-    Greeks from the exchange feed are kept when they are plausible. All others
-    are calculated here, from the bid/ask middle.
+    Greeks from the exchange feed are kept when they are plausible, except theta. Theta and
+    all others are calculated here, from the bid/ask middle.
     """
     at = chain.provenance.data_ts
     years = years_to_expiry(chain.expiry, at)
@@ -140,7 +140,9 @@ def analyse(
         feed = leg.greeks
         if feed is not None and feed.origin == "exchange_feed":
             if abs(feed.delta - values.delta) <= 0.1 and 0.67 <= feed.iv / iv <= 1.5:
-                values = feed
+                # Upstox calculates theta at a zero interest rate, but premiums carry interest.
+                # Its figure makes a call's decay too small and a put's too large.
+                values = feed.model_copy(update={"theta": values.theta})
             else:
                 doubtful += 1
         ivs[strike, kind] = iv
