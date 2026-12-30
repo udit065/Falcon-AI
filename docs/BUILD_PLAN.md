@@ -21,7 +21,7 @@ flowchart LR
   E -.same code.-> B[backtest]
 ```
 
-- **Interfaces** are in `falcon/contracts`. A piece imports from `falcon.contracts`, `falcon.core` and `falcon.testing`, never from another piece's package. The exceptions are `pipeline` and `backtest`, which join pieces together, and `ai` and `probability`, which learn from backtests and share the scoring of `decision`.
+- **Interfaces** are in `falcon/contracts`. A piece imports from `falcon.contracts`, `falcon.core` and `falcon.testing`, never from another piece's package. The exceptions are `pipeline` and `backtest`, which join pieces together, and `ai` and `probability`, which learn from backtests and share the scoring of `decision`, and `learning`, which reads the paper trading journal.
 - **Evidence engines** each expose `ENGINE` in their package's `__init__.py`. `falcon.core.registry` finds them, so no shared file is edited.
 - **`as_of` everywhere.** `MarketData` returns only what was known at that time, and only closed candles. Live runs and backtests use the same engines.
 - **Missing data is UNKNOWN.** `Evidence` refuses a strength without valid data. Unknown components add 0 to the score, and `coverage` shows how much of the 100 points had data. Never rescale the score to hide a gap.
@@ -92,7 +92,7 @@ H, I and J can run in parallel. L can start on `FakeMarket` beside them. K comes
 | **P. Results and events** | 11, 12 | `fundamentals`, `events` | A |
 | **Q. Global and geopolitical** | 13, 14 | `global_markets`, `news` | A |
 | **R. Dashboard and Telegram** | 25 | `dashboard`, `telegram` | G for a first version, then L and N |
-| **S. Learning** | 24 | `learning` | N, and enough closed paper trades |
+| **S. Learning** | 24 | `learning` | N. It reports and suggests, and changes nothing. It concludes nothing before 100 closed paper trades (`config/learning.yaml`). |
 
 `INSTITUTIONAL` belongs to O. `EVENTS_NEWS` is shared by P and Q, so the decision engine combines several `Evidence` items for one component by taking the weakest agreement, never the sum. `REGIME` works the same way: `regime` and `sector` each give one.
 
