@@ -18,7 +18,9 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
+import time
 from datetime import date
+from html import escape
 from pathlib import Path
 
 from falcon.backtest import report as reports
@@ -32,8 +34,12 @@ from falcon.core.clock import IST, now
 from falcon.core.config import load_env, secret
 from falcon.core.registry import engines
 from falcon.core.safety import assert_paper_only
+from falcon.data.token import FIX, token_warning
 from falcon.strikes import SELECTOR
+from falcon.telegram.client import TelegramError, own_chat
 from falcon.traps import DETECTOR
+
+STOPPED = "PROBLEM: loading past prices has stopped. What is loaded is kept."
 
 
 def main(arguments: list[str] | None = None) -> int:
@@ -134,19 +140,84 @@ def _run(options) -> int:
 
 
 def _past(options) -> int:
-    from falcon.backtest.backup import SETTING, Backup, BackupError
-    from falcon.backtest.past import EARLIEST, PastLoader, Stopped
-    from falcon.data.__main__ import App
-    from falcon.data.history import History
-    from falcon.data.upstox import UpstoxError
-    from falcon.start.processes import battery, only_one, stay_awake
-    from falcon.universe.config import load as load_universe
-    from falcon.universe.instruments import UniverseError, download
+    """Runs the download. If an error stops it, that is said here and on the owner's phone."""
+    from falcon.backtest.past import Stopped
+    from falcon.data.upstox import UpstoxAuthError, UpstoxError
+    from falcon.start.processes import only_one
+    from falcon.universe.instruments import UniverseError
 
     lock = only_one(Path("var") / "past.lock")
     if lock is None:
         print("This download is already running in another window.")
         return 2
+    try:
+        _warn_of_token()
+        return _download(options)
+    except KeyboardInterrupt:
+        print("Stopped. What is loaded is kept.")
+        return 130
+    except (Stopped, UpstoxError, UniverseError) as error:
+        why = f"{error} {FIX}" if isinstance(error, UpstoxAuthError) else str(error)
+        print(f"\n{why}", flush=True)
+        _tell_owner(f"{STOPPED} {why}")
+        return 2
+    except Exception as error:  # Its text could hold anything, so only its kind is sent.
+        print(f"\nPROBLEM: {type(error).__name__}", flush=True)
+        _tell_owner(f"{STOPPED} The reason is a fault in Falcon ({type(error).__name__}); its "
+                    "window shows more.")  # fmt: skip
+        raise
+    finally:
+        lock.close()
+
+
+def _warn_of_token() -> None:
+    """If the token has ended, the message about the stop follows at once, so none is sent here."""
+    from falcon.start.day import Done
+
+    moment = now().astimezone(IST)
+    found = token_warning(secret("UPSTOX_ANALYTICS_TOKEN"), moment)
+    if found is None:
+        return
+    ended, text = found
+    print(f"{text}\n", flush=True)
+    # A file of its own: the main window keeps its own in memory and would overwrite this.
+    done = Done(Path("var") / "past.json")
+    if not ended and done["token"] != moment.date() and _tell_owner(text):
+        done["token"] = moment.date()
+
+
+def _tell_owner(text: str) -> bool:
+    """Sends one Telegram message. Never raises, so that the error it tells of is not hidden."""
+    try:
+        phone = own_chat()
+        if phone is None:
+            return False
+        try:
+            for wait in (5, 15, None):
+                try:
+                    phone.send(f"<b>Falcon AI</b>\n{escape(text)}")
+                    return True
+                except TelegramError as error:
+                    if error.final or wait is None:
+                        print(f"This was not sent to your phone: {error}", flush=True)
+                        return False
+                time.sleep(wait)
+        finally:
+            phone.close()
+    except Exception as error:
+        print(f"This was not sent to your phone: {type(error).__name__}", flush=True)
+    return False
+
+
+def _download(options) -> int:
+    from falcon.backtest.backup import SETTING, Backup, BackupError
+    from falcon.backtest.past import EARLIEST, PastLoader
+    from falcon.data.__main__ import App
+    from falcon.data.history import History
+    from falcon.start.processes import battery, stay_awake
+    from falcon.universe.config import load as load_universe
+    from falcon.universe.instruments import download
+
     app = App()
 
     def history(days: int) -> History:
@@ -183,16 +254,9 @@ def _past(options) -> int:
         loader.run(options.first or EARLIEST, lambda: download(load_universe()).content)
         print("\nEverything is loaded.")
         return 0
-    except KeyboardInterrupt:
-        print("Stopped. What is loaded is kept.")
-        return 130
-    except (Stopped, UpstoxError, UniverseError) as error:
-        print(f"\n{error}")
-        return 2
     finally:
         stay_awake(False)
         app.close()
-        lock.close()
 
 
 def _copy(command: str) -> int:
