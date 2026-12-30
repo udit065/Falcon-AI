@@ -27,11 +27,15 @@ python -m falcon.universe refresh       # today's F&O stock list, no token neede
 python -m falcon.data history           # price history, needs the token
 python -m falcon.data live              # live prices and option chains; leave it running
 python -m falcon.pipeline scan          # in a second window: the ranked table
+python -m falcon.pipeline account       # the paper account and its risk
+python -m falcon.pipeline halt "why"    # emergency stop: no new trades until `resume "why"`
 ```
 
 Each stock gets a decision with its reasons, risks and what would invalidate it. A WATCH shows the option, entry range, stop and three targets, but it is not a buy signal, and the score is not a chance of profit.
 
 BUY CE and BUY PE stay switched off until three things exist: a minimum score that backtests support (`min_buy_score` in `config/decision.yaml`), the portfolio risk check, and a probability validated on past trades.
+
+The paper capital and every risk limit are in `config/risk.yaml`.
 
 ## Test on the past
 

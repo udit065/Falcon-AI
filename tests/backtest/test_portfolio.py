@@ -58,6 +58,23 @@ def test_a_stop_pays_slippage_and_more_of_it_under_stress():
     assert normal.r < -1
 
 
+def test_premium_limits_size_as_in_the_live_risk_engine():
+    # 5% of 50 lakh in one stock: 2,50,000 / (100.5 x 100) is 24 lots, less than risk allows.
+    loose = config(portfolio=PortfolioConfig(risk_per_trade_pct=5))
+    trade = run([setup(MONDAY, 1)], BASE, CHOICE, loose).trades[0]
+    assert trade.quantity == 2400
+    # 6% in all: the second trade gets what the first left over.
+    tight = config(portfolio=PortfolioConfig(risk_per_trade_pct=5, max_premium_deployed_pct=6))
+    both = run([setup(MONDAY, 1, symbol=s) for s in "AB"], BASE, CHOICE, tight).trades
+    assert [t.quantity for t in both] == [2400, 500]
+
+
+def test_profits_do_not_raise_the_size():
+    days = [MONDAY, MONDAY + timedelta(days=3)]
+    trades = run([setup(d, 2) for d in days], BASE, CHOICE, config()).trades
+    assert trades[0].net > 0 and trades[0].quantity == trades[1].quantity
+
+
 def test_thin_options_limit_the_size():
     trade = run([setup(MONDAY, 1, volume_lots=100)], BASE, CHOICE, config()).trades[0]
     assert trade.quantity == 200

@@ -1,7 +1,8 @@
 """Turns setups into one paper portfolio: thresholds, position limits, lot sizes and charges.
 
 Decisions use only what was known then. A position's result counts from its exit time on,
-and the size of a new trade comes from the capital realised before it.
+and the size of a new trade comes from the capital realised before it. The limits are those of
+config/risk.yaml.
 """
 
 from __future__ import annotations
@@ -112,7 +113,9 @@ def run(
             held.remove(trade)
             cash += trade.buy * trade.quantity + trade.net
             realised[trade.outcome.exit_at.astimezone(IST).date()] += trade.net
-        equity = cash + sum(t.buy * t.quantity for t in held)
+        deployed = sum(t.buy * t.quantity for t in held)
+        # As in the live risk engine, profits do not raise the limits and losses lower them.
+        base = min(limits.capital, cash + deployed)
         today = setup.as_of.astimezone(IST).date()
         candidate = setup.candidates.get(view.side)  # type: ignore[arg-type]
 
@@ -120,7 +123,7 @@ def run(
             result.skipped["already holds this stock"] += 1
         elif len(held) >= limits.max_open_positions:
             result.skipped["maximum open positions"] += 1
-        elif realised[today] <= -limits.capital * limits.max_daily_loss_pct / 100:
+        elif realised[today] <= -base * limits.max_daily_loss_pct / 100:
             result.skipped["maximum daily loss"] += 1
         elif candidate is None:
             result.skipped["not simulated"] += 1
@@ -134,8 +137,10 @@ def run(
             buy, sell = _bought_sold(outcome, slippage)
             risk = (buy - outcome.stop) * lot
             lots = min(
-                int(equity * limits.risk_per_trade_pct / 100 // risk),
-                max(1, int(candidate.volume_lots * limits.max_volume_share_pct / 100)),
+                int(base * limits.risk_per_trade_pct / 100 // risk),
+                max(1, int(candidate.volume_lots * cfg.max_volume_share_pct / 100)),
+                int(base * limits.max_stock_premium_pct / 100 // (buy * lot)),
+                int((base * limits.max_premium_deployed_pct / 100 - deployed) // (buy * lot)),
                 int(cash // (buy * lot)),
             )
             if lots < 1:

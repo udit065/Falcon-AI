@@ -9,6 +9,7 @@ from falcon.backtest import report
 from falcon.backtest.config import ExitRule, load
 from falcon.backtest.validate import split, suggested_score, validate
 from falcon.contracts import INITIAL_WEIGHTS, Component
+from falcon.risk.config import load as load_risk
 
 CFG = config(validation=FAST)
 DAYS = weekdays(120)
@@ -147,7 +148,9 @@ def test_same_input_same_report():
 
 def test_settings_file_is_valid_and_the_gap_covers_every_exit():
     cfg = load()
-    assert cfg.portfolio.capital == 5_000_000
+    limits = load_risk()
+    assert cfg.portfolio.capital == limits.capital
+    assert cfg.portfolio.max_open_positions == limits.max_open_positions
     assert cfg.standard_exit == "standard"
     with pytest.raises(ValidationError, match="gap_days"):
         config(exits={"standard": ExitRule(holding_days=30)})

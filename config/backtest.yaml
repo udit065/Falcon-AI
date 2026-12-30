@@ -20,12 +20,8 @@ exits:                       # provisional
   far_target: {stop_scale: 1, target: 3, holding_days: 3}
   longer_hold: {stop_scale: 1, target: 2, holding_days: 7}
 
-portfolio:
-  capital: 5000000           # set by the owner: Rs 50 lakh
-  risk_per_trade_pct: 1      # provisional
-  max_daily_loss_pct: 2      # provisional
-  max_open_positions: 5      # provisional
-  max_volume_share_pct: 2    # provisional: of the option's volume so far that day
+# The capital and the main risk limits come from config/risk.yaml, so they are kept in one place.
+max_volume_share_pct: 2      # provisional: most of the option's volume so far that day in one trade
 
 # Thresholds tried, as a share of the weight that the strategy uses.
 min_scores: [0.25, 0.35, 0.45, 0.55, 0.65]  # provisional

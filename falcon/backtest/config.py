@@ -6,6 +6,7 @@ from typing import Annotated, Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from falcon.core import config
+from falcon.risk.config import load as load_risk
 
 Positive = Annotated[float, Field(gt=0)]
 Share = Annotated[float, Field(ge=0, le=1)]
@@ -27,11 +28,15 @@ class ExitRule(Settings):
 
 
 class PortfolioConfig(Settings):
+    """The limits of the live risk engine that size and count trades. Its sector, correlation,
+    drawdown and stress limits are not simulated."""
+
     capital: Positive = 5_000_000
     risk_per_trade_pct: Annotated[float, Field(gt=0, le=100)] = 1
     max_daily_loss_pct: Annotated[float, Field(gt=0, le=100)] = 2
     max_open_positions: Count = 5
-    max_volume_share_pct: Annotated[float, Field(gt=0, le=100)] = 2
+    max_premium_deployed_pct: Annotated[float, Field(gt=0, le=100)] = 20
+    max_stock_premium_pct: Annotated[float, Field(gt=0, le=100)] = 5
 
 
 class ValidationConfig(Settings):
@@ -63,6 +68,7 @@ class BacktestConfig(Settings):
         "standard": ExitRule()
     }
     portfolio: PortfolioConfig = PortfolioConfig()
+    max_volume_share_pct: Annotated[float, Field(gt=0, le=100)] = 2
     min_scores: Annotated[tuple[Share, ...], Field(min_length=1)] = (0.25, 0.45, 0.65)
     min_leads: Annotated[tuple[Share, ...], Field(min_length=1)] = (0.10,)
     min_coverage: Share = 0.5
@@ -93,4 +99,6 @@ class BacktestConfig(Settings):
 
 
 def load() -> BacktestConfig:
-    return config.load("backtest", BacktestConfig)
+    limits = load_risk()
+    portfolio = PortfolioConfig(**{n: getattr(limits, n) for n in PortfolioConfig.model_fields})
+    return config.load("backtest", BacktestConfig).model_copy(update={"portfolio": portfolio})
