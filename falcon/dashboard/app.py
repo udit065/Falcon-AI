@@ -86,7 +86,7 @@ def table(frame: pd.DataFrame, empty: str, **options):
         st.info(empty)
         return None
     return st.dataframe(
-        frame, hide_index=True, width="stretch",
+        frame, hide_index=True, width="stretch", placeholder="–",
         column_config={k: v for k, v in NUMBERS.items() if k in frame}, **options,
     )  # fmt: skip
 
@@ -97,10 +97,11 @@ def badge(decision: Decision) -> str:
 
 
 def bullets(lines: Sequence[str], limit: int = 6) -> None:
-    st.markdown("\n".join(f"- {_plain(x)}" for x in lines[:limit]))
+    lines = [_plain(views.readable(x)) for x in lines]
+    st.markdown("\n".join(f"- {x}" for x in lines[:limit]))
     if len(lines) > limit:
         with st.expander(f"{len(lines) - limit} more"):
-            st.markdown("\n".join(f"- {_plain(x)}" for x in lines[limit:]))
+            st.markdown("\n".join(f"- {x}" for x in lines[limit:]))
 
 
 def _plain(text: str) -> str:
@@ -161,7 +162,7 @@ def overview(found: Scan) -> None:
         )
         unread = len(signals) - sum(lean.values())
         if unread:
-            st.caption(f"{unread} stocks had no usable price data for a trend.")
+            st.caption(f"Stocks without usable price data: {unread}.")
 
     st.subheader("Top of the list")
     top = [s for s in views.ranked(signals) if s.decision is not Decision.NO_TRADE][:5]
@@ -195,14 +196,14 @@ def scanner(found: Scan) -> None:
     score_note()
 
 
-def idea(signal: Signal, moment: datetime, short: bool = False) -> None:
-    """One option setup. The same fields as the Telegram alert."""
+def idea(signal: Signal, moment: datetime, short: bool = False, opened: bool = False) -> None:
+    """One option setup, with the fields of the Telegram alert. `opened`: on its own page."""
     plan = signal.plan
     with st.container(border=True):
         head, button = st.columns([5, 1], vertical_alignment="center")
         option = f" · {plan.contract.strike:g} {plan.contract.kind}" if plan else ""
         head.markdown(f"#### {_plain(signal.symbol)}{option} &nbsp; {badge(signal.decision)}")
-        if button.button("Details", key=f"open-{signal.id}"):
+        if not opened and button.button("Details", key=f"open-{signal.id}"):
             st.session_state["stock"] = signal.symbol
             st.switch_page(PAGES["stock"])
         if signal.expires_at <= moment:
@@ -275,14 +276,17 @@ def pick(signals: Sequence[Signal]) -> Signal:
 def stock(found: Scan) -> None:
     st.title("Stock details")
     signal = pick(found.signals)
-    idea(signal, now()) if signal.plan else st.markdown(f"### {badge(signal.decision)}")
+    if signal.plan:
+        idea(signal, now(), opened=True)
+    else:
+        st.markdown(f"### {badge(signal.decision)}")
     left, right = st.columns(2)
     with left:
         st.subheader("Reasons")
         bullets(signal.reasons)
     with right:
         st.subheader("Risks and warnings")
-        bullets(signal.risk_warnings) if signal.risk_warnings else st.markdown("None recorded.")
+        bullets(signal.risk_warnings or ("None recorded.",))
     if signal.invalidation:
         st.subheader("Forget this idea if")
         bullets(signal.invalidation)
@@ -355,7 +359,7 @@ def option_chain(found: Scan) -> None:
         "IV percentile", views.UNKNOWN if rank is None else f"{rank:.0f}",
         help="100 means options are the most expensive of the stored period.",
     )  # fmt: skip
-    boxes[4].metric("Expiry", f"{datetime.fromisoformat(details['expiry']):%d %b %Y}")
+    boxes[4].metric("Expiry", f"{datetime.fromisoformat(details['expiry']):%d %b}")
     frame = views.strikes(details)
     if not frame.empty:
         st.subheader("Open interest by strike")

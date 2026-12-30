@@ -47,7 +47,7 @@ class Market(DemoMarket):
         return cls(
             [
                 *(
-                    FakeMarket(n, trend=t, volatility=v, price=p, seed=s, oi_growth=0.03)
+                    FakeMarket(n, trend=t, volatility=v, price=p, seed=s, oi_growth=0.03, days=90)
                     for n, t, v, p, s in STOCKS
                 ),
                 FakeMarket("DEMOLATE", trend=0.004, stale_minutes=60, seed=5),

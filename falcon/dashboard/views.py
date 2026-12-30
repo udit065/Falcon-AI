@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 from collections import Counter
 from collections.abc import Sequence
 from datetime import datetime
@@ -18,6 +19,7 @@ from falcon.contracts import (
     Decision,
     Evidence,
     Signal,
+    TrapKind,
 )
 from falcon.core.clock import IST
 from falcon.dashboard.read import Position
@@ -86,11 +88,23 @@ def side(signal: Signal) -> str | None:
     return {Decision.BUY_CE: "CE", Decision.BUY_PE: "PE"}.get(signal.decision)
 
 
+# Only as a label ("smc: ...") or before a trap's state, so ordinary words stay as they are.
+_NAMES = {c.value: label for c, label in LABELS.items()} | {
+    k.value: k.value.replace("_", " ") for k in TrapKind
+}
+_NAME = re.compile(rf"\b({'|'.join(sorted(_NAMES, key=len, reverse=True))})(?=:| \()")
+
+
+def readable(text: str) -> str:
+    """The engines' own names, such as `price_momentum:`, in words."""
+    return _NAME.sub(lambda found: _NAMES[found[1]], text)
+
+
 def main_reason(signal: Signal) -> str:
     """For a WATCH, the first thing that keeps it from being a BUY."""
     if signal.decision is Decision.WATCH and (missing := missing_for_buy(signal)):
         return f"Not a BUY yet: {missing[0]}"
-    return signal.reasons[0]
+    return readable(signal.reasons[0])
 
 
 def ranked(signals: Sequence[Signal]) -> list[Signal]:
@@ -112,16 +126,15 @@ def scanner(signals: Sequence[Signal], now: datetime) -> pd.DataFrame:
             {
                 "Stock": s.symbol,
                 "Result": s.decision.value,
-                "Side": side(s),
+                "Option": f"{p.contract.strike:g} {p.contract.kind}" if p else None,
                 "Score": s.score,
                 "Data": s.coverage,
-                "Option": p.contract.trading_symbol if p else None,
+                "Why": main_reason(s),
                 "Entry up to": p.entry_high if p else None,
                 "Stop": p.stop_loss if p else None,
                 "Target 1": p.target1 if p else None,
                 "Valid": "Yes" if s.expires_at > now else "Expired",
-                "Why": main_reason(s),
-            }  # fmt: skip
+            }
         )
     return pd.DataFrame(rows)
 
@@ -319,7 +332,7 @@ def freshness(signals: Sequence[Signal]) -> pd.DataFrame:
                 stocks.setdefault(kind, set()).add(s.symbol)
     return pd.DataFrame(
         {
-            "Data": k, "Newest": when(newest[k]), "Stocks": len(stocks[k]),
+            "Source": k, "Newest": when(newest[k]), "Stocks": len(stocks[k]),
         }
         for k in sorted(newest)
     )  # fmt: skip

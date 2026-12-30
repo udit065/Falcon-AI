@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from html import escape
 
-from falcon.contracts import Decision, Signal
+from falcon.contracts import Component, Decision, Signal
 from falcon.dashboard.views import missing_for_buy, readable, when
 
 MAX_LENGTH = 4096  # Telegram's limit, counted after the HTML is read
@@ -66,7 +66,9 @@ def text(signal: Signal, max_lines: int = 5, made_up: bool = False) -> str:
     missing = missing_for_buy(signal)
     if signal.decision is Decision.WATCH:
         out += _listed("Why it is not a BUY", missing, max_lines)
+    # The evidence first: the other reasons mostly repeat the prices above.
     reasons = [r for r in signal.reasons if not r.startswith("Not a BUY: ")]
+    reasons.sort(key=lambda r: r.partition(":")[0] not in set(Component))
     out += _listed("Reasons", reasons, max_lines)
     out += _listed("Risks", signal.risk_warnings, max_lines)
     out += _listed("Forget it if", signal.invalidation, max_lines)

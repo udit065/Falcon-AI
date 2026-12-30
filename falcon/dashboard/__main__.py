@@ -51,6 +51,7 @@ def command(port: int) -> list[str]:
         # Without headless, Streamlit first asks for an email address in the window.
         "--server.headless", "true", "--browser.gatherUsageStats", "false",
         "--client.toolbarMode", "minimal", "--server.fileWatcherType", "none",
+        "--theme.primaryColor", "#257de0",
     ]  # fmt: skip
 
 
