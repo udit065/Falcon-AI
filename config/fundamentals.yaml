@@ -1,0 +1,29 @@
+# Module 11, company results. The requirement document gives no numbers: everything marked
+# provisional is a starting value that has not been tested on real data.
+
+max_check_age_days: 4          # provisional: results looked up longer ago than this are STALE
+refresh_details_days: 30       # provisional: yearly statements and ratios are read again after this
+
+# The law (SEBI LODR regulation 33): results are due within 45 days of the end of a quarter,
+# and within 60 days of the end of the financial year.
+quarter_deadline_days: 45
+year_deadline_days: 60
+publish_lag_days: 7            # provisional: how long Upstox may take to show filed results
+
+# How good the results are, from -1 to +1, against the same quarter a year before.
+weights:                       # provisional
+  net_profit: 0.45
+  revenue: 0.25
+  margin: 0.30
+full_profit_growth_pct: 30     # provisional: this growth, or this fall, counts fully
+full_revenue_growth_pct: 20    # provisional
+full_margin_change: 4          # provisional: change of the net margin in percentage points
+full_surprise_pct: 10          # provisional: net profit against the estimate, when there is one
+min_business: 0.2              # provisional: weaker results have no direction
+
+# How the market took them. Good results alone never give a direction.
+max_window_days: 5             # provisional: a publication time known less exactly is not used
+usual_move_sessions: 20        # provisional
+full_reaction: 2.0             # provisional: a move of this many usual moves counts fully
+min_reaction: 0.5              # provisional: share of a full reaction below which there is none
+fresh_sessions: 10             # provisional: after this many sessions the results are in the price

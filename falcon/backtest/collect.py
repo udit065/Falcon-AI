@@ -39,6 +39,7 @@ from falcon.decision.config import PlanConfig
 from falcon.decision.config import load as load_decision
 from falcon.decision.plan import build, usual_range
 from falcon.decision.score import rate
+from falcon.events import calendar as events_on
 
 log = logging.getLogger(__name__)
 
@@ -165,8 +166,9 @@ class Collector:
         blockers: tuple[str, ...] = ()
         if self._traps is not None:
             report = self._traps.check(
-                stock, side, as_of, self._data, evidence=evidence, leg=leg, signals=()
-            )
+                stock, side, as_of, self._data, evidence=evidence, leg=leg, signals=(),
+                events=events_on(stock, as_of, self._data),
+            )  # fmt: skip
             blockers = tuple(f.kind.value for f in report.blockers)
         plan = self._plan(stock, leg, as_of)
         if isinstance(plan, str):
