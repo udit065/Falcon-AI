@@ -6,6 +6,9 @@
     python -m falcon.pipeline account              the paper account and its risk
     python -m falcon.pipeline halt "why"           emergency stop: no new trades
     python -m falcon.pipeline resume "why"         end the emergency stop
+    python -m falcon.pipeline trade                paper trading; leave it running
+    python -m falcon.pipeline trade --demo         one made-up week, no token or data needed
+    python -m falcon.pipeline trades               open and closed paper trades
 
 It reads what `falcon.universe refresh` and `falcon.data` have stored. Scanning again within
 the same five minutes replaces that scan.
@@ -29,7 +32,7 @@ from falcon.core.safety import assert_paper_only
 from falcon.data.config import load as load_data_config
 from falcon.data.market import DbMarketData
 from falcon.decision import DecisionEngine
-from falcon.pipeline import account, workers
+from falcon.pipeline import account, desk, workers
 from falcon.pipeline.config import load
 from falcon.pipeline.demo import DemoMarket
 from falcon.pipeline.scan import Row, Scanner, ScanResult, scan_time
@@ -126,10 +129,18 @@ def main(arguments: list[str] | None = None) -> int:
         "--accept-drawdown", action="store_true",
         help="go on after the drawdown limit: the peak is measured afresh from now",
     )  # fmt: skip
+    trade = commands.add_parser("trade")
+    trade.add_argument("--once", action="store_true", help="one check, then stop")
+    trade.add_argument("--demo", action="store_true", help="made-up signals, nothing is kept")
+    commands.add_parser("trades")
     options = parser.parse_args(arguments)
     load_env()
     assert_paper_only()
     logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(levelname)s %(message)s")
+    if options.command == "trade":
+        return desk.demo() if options.demo else desk.trade(options.once)
+    if options.command == "trades":
+        return desk.trades()
     if options.command != "scan":
         return _account(options)
     if options.at and options.at > now():

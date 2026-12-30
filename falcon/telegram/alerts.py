@@ -1,0 +1,113 @@
+"""Which stored signals to send, and the record of what was sent.
+
+An alert is sent while its signal is valid, once. If the connection breaks just after
+Telegram took a message, the alert can arrive twice: that is better than not at all.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+from collections.abc import Callable
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from falcon.contracts import Decision, Signal
+from falcon.core.clock import IST, now
+from falcon.dashboard.read import Reader, made_up
+from falcon.telegram.client import Telegram, TelegramError
+from falcon.telegram.config import TelegramConfig
+from falcon.telegram.message import fitted
+
+log = logging.getLogger(__name__)
+LOOK_BACK = timedelta(days=1)  # no signal is valid for longer
+KEEP = timedelta(days=30)
+
+
+class Sent:
+    """The keys of sent alerts in a small file, so that a restart repeats nothing."""
+
+    def __init__(self, path: Path) -> None:
+        self._path = path
+        self._keys: dict[str, str] = {}
+        if path.exists():
+            # A damaged file must stop the program: ignoring it would send everything again.
+            self._keys = json.loads(path.read_text(encoding="utf-8"))
+
+    def __contains__(self, key: str) -> bool:
+        return key in self._keys
+
+    def add(self, key: str, moment: datetime) -> None:
+        self._keys[key] = moment.isoformat()
+        oldest = moment - KEEP
+        self._keys = {k: t for k, t in self._keys.items() if datetime.fromisoformat(t) >= oldest}
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        part = self._path.with_suffix(".part")
+        part.write_text(json.dumps(self._keys, indent=0), encoding="utf-8")
+        os.replace(part, self._path)
+
+
+def key(signal: Signal) -> str:
+    """A setup on watch comes back in every scan, so it counts once a day for each option."""
+    if signal.decision is Decision.WATCH and signal.plan:
+        day = signal.as_of.astimezone(IST).date()
+        return f"WATCH|{signal.plan.contract.instrument_key}|{day}"
+    return f"{signal.decision.value}|{signal.id}"
+
+
+class Alerts:
+    def __init__(
+        self,
+        reader: Reader,
+        telegram: Telegram,
+        sent: Sent,
+        config: TelegramConfig,
+        clock: Callable[[], datetime] = now,
+    ) -> None:
+        self._reader = reader
+        self._telegram = telegram
+        self._sent = sent
+        self._config = config
+        self._clock = clock
+
+    def due(self) -> list[Signal]:
+        moment = self._clock()
+        if not self._reader.ready():
+            return []
+        found: dict[str, Signal] = {}
+        for signal in self._reader.decided(self._config.decisions, moment - LOOK_BACK):
+            if signal.as_of <= moment < signal.expires_at and key(signal) not in self._sent:
+                found[key(signal)] = signal  # The newest of the same alert.
+        return list(found.values())
+
+    def send(self) -> int:
+        """Sends what is due. Stops at the first failure; the rest stays due."""
+        count = 0
+        for signal in self.due():
+            if made_up([signal]):
+                log.warning("Not sent: the signal for %s has made-up prices.", signal.symbol)
+                continue
+            self._telegram.send(fitted(signal, self._config.max_lines))
+            self._sent.add(key(signal), self._clock())
+            count += 1
+        return count
+
+
+def follow(alerts: Alerts, config: TelegramConfig, sleep: Callable[[float], None]) -> None:
+    """Runs until it is stopped, or until a setting must be changed."""
+    failures = 0
+    while True:
+        wait = config.poll_seconds
+        try:
+            count = alerts.send()
+            failures = 0
+            if count:
+                log.warning("Alerts sent: %d.", count)
+        except TelegramError as error:
+            if error.final:
+                raise
+            failures += 1
+            wait = error.retry_after or min(wait * 2**failures, 300)
+            log.warning("%s Trying again in %.0f seconds.", error, wait)
+        sleep(wait)

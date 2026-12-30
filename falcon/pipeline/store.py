@@ -27,6 +27,10 @@ def signal_id(symbol: str, as_of: datetime) -> str:
     return str(uuid5(NAMESPACE_URL, dedupe_key(symbol, as_of)))
 
 
+def review_key(position_id: str, as_of: datetime) -> str:
+    return f"review|{position_id}|{as_of.astimezone(UTC).isoformat()}"
+
+
 class ScanStore:
     def __init__(self, engine: Engine) -> None:
         self._sessions = session_factory(engine)
@@ -63,6 +67,24 @@ class ScanStore:
                 )
                 for e in signal.evidence
             )  # fmt: skip
+
+    def save_review(self, position_id: str, signal: Signal) -> None:
+        """A HOLD or EXIT for an open position. One a moment; checking again replaces it."""
+        key = review_key(position_id, signal.as_of)
+        row = {
+            "id": signal.id, "dedupe_key": key, "symbol": signal.symbol,
+            "decision": signal.decision.value, "as_of": signal.as_of,
+            "expires_at": signal.expires_at,
+            "payload": signal.model_dump(mode="json", exclude={"evidence"}),
+        }  # fmt: skip
+        statement = self._insert(SignalRow).values(row)
+        with self._sessions.begin() as session:
+            session.execute(
+                statement.on_conflict_do_update(
+                    index_elements=["dedupe_key"],
+                    set_={k: statement.excluded[k] for k in ("decision", "expires_at", "payload")},
+                )
+            )
 
     def latest(self) -> list[Signal]:
         """Every signal of the newest scan, with its evidence."""
