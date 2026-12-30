@@ -21,6 +21,8 @@ ALLOWED_HOSTS = frozenset(
     }
 )  # fmt: skip
 MAX_BYTES = 5_000_000
+# A site that says "too many requests" is left alone for longer than one that merely failed.
+BUSY_SECONDS = 60.0
 
 
 class WebError(RuntimeError):
@@ -54,13 +56,14 @@ class PublicWeb:
         parts = urlsplit(url)
         if parts.scheme != "https" or parts.netloc not in ALLOWED_HOSTS:
             raise WebError(f"{parts.netloc} is not on the list of allowed sites.")
-        host, problem = parts.netloc, ""
+        host, problem, wait = parts.netloc, "", 0.0
         for attempt in range(self._attempts):
             if attempt:
-                self._sleep(5.0 * 2**attempt)
+                self._sleep(wait or 5.0 * 2**attempt)
             if every and host in self._last:
                 self._sleep(max(0.0, self._last[host] + every - self._monotonic()))
             self._last[host] = self._monotonic()
+            wait = 0.0
             try:
                 with self._http.stream("GET", url, params=params) as response:
                     if response.status_code == 200:
@@ -71,7 +74,9 @@ class PublicWeb:
             except httpx.RequestError as error:
                 problem = type(error).__name__
                 continue
-            if response.status_code != 429 and response.status_code < 500:
+            if response.status_code == 429:
+                wait = BUSY_SECONDS
+            elif response.status_code < 500:
                 break
         raise WebError(f"{host}: {problem}.")
 

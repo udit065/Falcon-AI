@@ -37,15 +37,20 @@ neutral_below: 0.12             # provisional
 conflict_from: 0.2              # provisional: good and bad news both this strong disagree
 
 # Words for every topic. A headline with both kinds, a question or a denial is NEUTRAL.
-worse: [escalat*, attack*, strike*, struck, invad*, invasion, retaliat*, threaten*, impos*, hike*,
-        raise*, ban, bans, banned, block*, halt*, suspend*, disrupt*, collaps*, fail*, tighten*,
-        expand*, widen*, worsen*, seiz*, shut*, tension*, expel*, sever*,
-        "clos* .. (strait|route*|border*|canal|port*|airspace)"]
-better: [ceasefire, truce, peace, de-escalat*, deescalat*, eas*, lift*, remov*, roll* back, resum*,
-         reopen*, restor*, exempt*, waive*, agree*, deal, pact, breakthrough, withdraw*, cut*,
-         pause*, delay*, relax*]
+worse: [escalat*, attack*, strike*, struck, invad*, invasion, retaliat*, threat*, "tanker* .. hit", impose*,
+        imposing, hike*,
+        raise*, ban, bans, banned, "(block|blocks|blocked|blocking|blockade)", halt*, suspend*, disrupt*, collaps*, fail*, tighten*,
+        expand*, widen*, worsen*, seiz*, "(shut|shuts|shutdown)", tension*, expel*, "(severs|severed)",
+        "clos* .. (strait|route*|border*|canal|port*|airspace)",
+        "(fire|fires|fired|launch|launches|launched) .. (missile|drone|rocket|strike)*"]
+better: [ceasefire, truce, peace, de-escalat*, deescalat*, "(ease|eases|eased|easing)", lift*, remov*, roll* back, resum*,
+         reopen*, restor*, exempt*, waive*, agree*, deal, pact, breakthrough, withdraw*,
+         "(cut|cuts|cutting)",
+         pause*, delay*, relax*,
+         "(prisoner|prisoners|pow|pows) .. (swap|exchange)*", "(swap|exchange)* .. (prisoner|pow)*"]
 denial: ["no", not, never, denies, denied, deny, unlikely, "rules out", rejects, without, "calls off",
-         "breaks down", "collapse of", despite, violat*]
+         "breaks down", "collapse of", despite, violat*,
+         impossible, desperate, "delay* .. (deal|pact|truce|ceasefire)", "missile crisis"]
 unsure: [may, might, could, considers, considering, mulls, plans, proposes, proposed, talks,
          threatens, threatened, warns, expected, likely, reportedly, sources, rumour*, rumor*]
 critical: [nuclear, "world war", "strait of hormuz .. clos*", "clos* .. strait of hormuz",
@@ -58,8 +63,9 @@ topics:
   shipping:
     label: Shipping route disruption
     words: ["red sea", "suez canal", "panama canal", "strait of hormuz", "bab el-mandeb",
-            "shipping route*", "shipping lane*", "container ship*", "oil tanker*", freight rate*]
-    usual: WORSE
+            hormuz, "shipping route*", "shipping lane*", "container ship*", "oil tanker*", "tanker* .. (hit|attack)*",
+            "freight rate*"]
+    usual: NEUTRAL
     impact: MEDIUM
     duration: MULTI_SESSION
     effect:
@@ -68,7 +74,7 @@ topics:
       stocks: {ONGC: 0.4, OIL: 0.4}
   middle_east:
     label: Middle East
-    words: ["middle east", iran*, israel*, gaza, hezbollah, houthi*, lebanon, yemen, "persian gulf"]
+    words: ["middle east", "west asia*", hormuz, iran*, israel*, gaza, hezbollah, houthi*, lebanon, yemen, "persian gulf"]
     usual: NEUTRAL
     impact: MEDIUM
     duration: MULTI_SESSION
@@ -109,11 +115,15 @@ topics:
     effect: {market: -0.4, sectors: {metals: -0.5, auto: -0.5, capital_goods: -0.4, pharma: -0.4}}
   crude_oil:
     label: Crude oil shock
-    words: ["crude oil", "oil price*", brent, "opec*", "oil supply", "oil output"]
-    worse: [surge*, soar*, jump*, spike*, rall*, climb*, "output cut*", "cut* .. output",
-            "cut* .. production", "production cut*", "supply cut*", disrupt*, rise*]
-    better: [plunge*, slump*, tumble*, fall*, drop*, slide*, "raise* .. output", "raise* .. production",
-             "output hike*", "boost* .. output", glut]
+    words: ["crude oil", "crude price*", "oil price*", "brent crude", "opec*", "oil supply", "oil output",
+            "(oil|crude|brent) (fall|rise|dip|slip|jump|surge|soar|plunge|slump|tumble|drop|climb|slide|near|ease)*"]
+    # The move must follow the oil: "shares rally as oil dips" is about cheaper oil.
+    worse: ["(oil|crude|brent) .. (surge|soar|jump|spike|rall|climb|rise|rose|disrupt)*",
+            "(higher|rising|surging|costlier) (oil|crude)", "(cut|cuts|cutting) .. (output|production|supply)",
+            "(output|production|supply) cut*"]
+    better: ["(oil|crude|brent) .. (plunge|slump|tumble|fall|fell|drop|slid|slip|dip|declin|ease|easing)*",
+             "(lower|falling|cheaper|softer) (oil|crude)", "(output|production|supply) (hike|jump|rise|surge|grow)*",
+             "(raise|boost|increase|hike)* .. (output|production)", glut]
     usual: NEUTRAL
     impact: MEDIUM
     duration: INTRADAY
@@ -125,7 +135,8 @@ topics:
     label: Commodity disruption
     words: ["natural gas", lng, copper, aluminium, aluminum, "iron ore", "coking coal", "rare earth*",
             wheat, "palm oil", fertiliser*, fertilizer*, semiconductor*]
-    also: [[shortage*, disrupt*, "supply cut*", halt*, "mine clos*", curb*, eas*, resum*]]
+    also: [[shortage*, disrupt*, "supply cut*", halt*, "mine clos*", curb*, "(ease|eases|eased|easing)",
+            resum*]]
     usual: WORSE
     impact: MEDIUM
     duration: MULTI_SESSION
@@ -141,7 +152,8 @@ topics:
     label: War and military conflict
     words: [missile*, airstrike*, "air strike*", troops, "drone attack*", "military strike*", warship*,
             "armed conflict", "border clash*", invasion, "declar* war", ukraine, "line of control",
-            "world war", "nuclear .. weapon*"]
+            "world war", "nuclear .. weapon*",
+            "(launch|launches|launched) .. strikes"]
     usual: WORSE
     impact: MEDIUM
     duration: MULTI_SESSION
@@ -151,7 +163,7 @@ topics:
     words: ["federal reserve", "fomc", "fed .. rate*", "rbi .. rate*", "repo rate", "reserve bank of india",
             "european central bank", "bank of japan", "rate decision"]
     worse: [hike*, raise*, hawkish, tighten*]
-    better: [cut, cuts, lower*, dovish, eas*]
+    better: [cut, cuts, lower*, dovish, "(ease|eases|eased|easing)"]
     usual: NEUTRAL
     impact: MEDIUM
     duration: INTRADAY

@@ -159,7 +159,11 @@ def ecb_deposit(web: PublicWeb, config: GlobalConfig, received: datetime) -> lis
 
 def us_prices(web: PublicWeb, config: GlobalConfig, received: datetime) -> list[ExternalItem]:
     """The US consumer price index, not seasonally adjusted, as used for yearly inflation."""
-    results = dig(_json(web.text(_BLS)), "Results")
+    answer = _json(web.text(_BLS))
+    if dig(answer, "status") != "REQUEST_SUCCEEDED":
+        # Without a key, everyone behind one internet address shares a small daily allowance.
+        raise WebError(f"refused: {clean_line(answer.get('message'))}")
+    results = dig(answer, "Results")
     if isinstance(results, list):  # Version 1 of the address wraps it in a list.
         results = dig(results, 0)
     out = []
@@ -179,6 +183,11 @@ FIGURES: dict[str, Callable[[PublicWeb, GlobalConfig, datetime], list[ExternalIt
     "European Central Bank rate": ecb_deposit,
     "US consumer prices": us_prices,
 }
+
+
+def clean_line(message: Any) -> str:
+    """A site's own error text, safe to print."""
+    return "".join(c if c.isprintable() else " " for c in str(message))[:200]
 
 
 def _json(text: str) -> Any:

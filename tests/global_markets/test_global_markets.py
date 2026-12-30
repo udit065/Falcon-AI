@@ -271,6 +271,10 @@ def web(answer, **options) -> PublicWeb:
     return PublicWeb(transport=httpx.MockTransport(answer), sleep=lambda s: None, **options)
 
 
+def bls(results) -> dict:
+    return {"status": "REQUEST_SUCCEEDED", "message": [], "Results": results}
+
+
 TREASURY = """<?xml version="1.0" encoding="utf-8"?>
 <feed xmlns:d="http://schemas.microsoft.com/ado/2007/08/dataservices"
  xmlns:m="http://schemas.microsoft.com/ado/2007/08/dataservices/metadata"
@@ -299,7 +303,7 @@ def test_public_figures_are_read():
             rows = [{"year": "2026", "period": "M11", "value": "325.1"},
                     {"year": "2025", "period": "M10", "value": "-"},
                     {"year": "2025", "period": "M13", "value": "320"}]  # fmt: skip
-            return httpx.Response(200, json={"Results": {"series": [{"data": rows}]}})
+            return httpx.Response(200, json=bls({"series": [{"data": rows}]}))
         rows = "x,2026-12-29,2.00\nx,2027-01-05,1.75\nx,2026-12-28,\n"
         return httpx.Response(200, text=f"KEY,TIME_PERIOD,OBS_VALUE\n{rows}")
 
@@ -315,7 +319,7 @@ def test_public_figures_are_read():
 
 
 def test_the_other_shape_of_the_bls_answer_is_read_too():
-    body = {"Results": [{"series": [{"data": [{"year": "2026", "period": "M11", "value": "1"}]}]}]}
+    body = bls([{"series": [{"data": [{"year": "2026", "period": "M11", "value": "1"}]}]}])
     assert len(us_prices(web(lambda r: httpx.Response(200, json=body)), CFG, AS_OF)) == 1
 
 
@@ -349,6 +353,23 @@ def test_web_refuses_oversized_and_dangerous_answers():
         web(lambda r: httpx.Response(200, content=b"x" * 5_000_001)).text("https://api.bls.gov/x")
     with pytest.raises(WebError, match="document type"):
         parse_xml('<!DOCTYPE x [<!ENTITY a "b">]><x>&a;</x>')
-    for body in ("{", json.dumps([1]), json.dumps({"Results": 5})):
+    for body in ("{", json.dumps([1]), json.dumps(bls(5))):
         with pytest.raises(WebError):
             us_prices(web(lambda r, b=body: httpx.Response(200, text=b)), CFG, AS_OF)
+
+
+def test_a_used_up_allowance_is_named():
+    """As the bureau answered on 30 December 2026: status 200, and the reason in the text."""
+    message = ["daily threshold reached"]
+    body = {"status": "REQUEST_NOT_PROCESSED", "message": message, "Results": {}}
+    with pytest.raises(WebError, match="daily threshold"):
+        us_prices(web(lambda r: httpx.Response(200, json=body)), CFG, AS_OF)
+
+
+def test_a_busy_site_is_left_alone_for_a_minute():
+    waits, codes = [], iter((429, 503, 200))
+    site = PublicWeb(
+        transport=httpx.MockTransport(lambda r: httpx.Response(next(codes))), sleep=waits.append
+    )
+    site.text("https://api.bls.gov/x")
+    assert waits == [60, 20]

@@ -35,6 +35,7 @@ def untokenized(title: str) -> str:
     """GDELT puts spaces around marks: "U . S . - China talks" becomes "U.S.-China talks"."""
     title = re.sub(r"\b([A-Z]) \. (?=[A-Z] ?\.)", r"\1.", title)
     title = re.sub(r"\b([A-Z]\.[A-Z]) \.", r"\1.", title)
+    title = re.sub(r"\b([Dd]e) - (?=\w)", r"\1-", title)
     return re.sub(r" ([,.;:?!%’'])", r"\1", title)
 
 
@@ -61,7 +62,8 @@ def _pattern(phrase: str) -> str:
         joint = r"[\s-]+"
     if not out:
         raise ValueError(f"The phrase {phrase!r} is empty.")
-    body = rf"(?<!\w){out}(?!\w)"
+    # "De-escalation" is not an escalation.
+    body = rf"(?<!\w)(?<!\bde-){out}(?!\w)"
     # Capitals only: "US" must not match "us".
     return body if phrase.isupper() else f"(?i:{body})"
 
