@@ -275,6 +275,7 @@ def _ended_before(setup: Setup, day: date) -> bool:
 def _against(
     strategy: Strategy, walked: _Walked, luck: MonteCarlo | None, holdout: Metrics,
     stressed: Metrics, missing: Sequence[str], setups: Sequence[Setup], cfg: BacktestConfig,
+    picked: bool,
 ) -> list[str]:  # fmt: skip
     v, why = cfg.validation, []
     count = len(walked.trades)
@@ -286,6 +287,8 @@ def _against(
             "Some days use a later stock list, so stocks that NSE dropped are missing "
             "(survivorship bias)."
         )
+    if picked:
+        why.append("The stocks were picked by hand, which can favour those that did well since.")
     if not walked.folds:
         why.append(
             f"Too few trading days: walk-forward needs more than {v.train_days + v.gap_days} "
@@ -307,9 +310,9 @@ def _against(
 
 
 def validate(
-    setups: Sequence[Setup], days: Sequence[date], cfg: BacktestConfig
+    setups: Sequence[Setup], days: Sequence[date], cfg: BacktestConfig, picked: bool = False
 ) -> list[StrategyReport]:
-    """One report per strategy, all on the same days."""
+    """One report per strategy, all on the same days. `picked`: someone named the stocks."""
     plan = split(days, cfg)
     tested = [d for fold in plan.folds for d in fold.test]
     develop, held = by_days(setups, plan.develop), by_days(setups, plan.holdout)
@@ -343,7 +346,9 @@ def validate(
                     trades=m.trades, expectancy_r=m.expectancy_r, net=m.net,
                 )
             )  # fmt: skip
-        against = _against(strategy, walked, luck, holdout, stressed, missing, setups, cfg)
+        against = _against(
+            strategy, walked, luck, holdout, stressed, missing, setups, cfg, picked
+        )
         reports.append(
             StrategyReport(
                 name=strategy.name, weight=strategy.weight, missing=missing, folds=walked.folds,

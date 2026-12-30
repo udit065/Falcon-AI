@@ -31,11 +31,12 @@ class Report(BaseModel):
     config: BacktestConfig
     strategies: list[StrategyReport]
     suggested_min_buy_score: float | None
+    scope: str | None = None  # which stocks it says something about, if not all
 
 
 def build(
     setups: Sequence[Setup], days: Sequence[date], cfg: BacktestConfig,
-    strategies: list[StrategyReport],
+    strategies: list[StrategyReport], scope: str | None = None,
 ) -> Report:  # fmt: skip
     candidates = [c for s in setups for c in s.candidates.values()]
     standard = [c.outcomes[cfg.standard_exit] for c in candidates if c.outcomes]
@@ -48,7 +49,7 @@ def build(
         data_share={c.value: sum(c in s.points for s in setups) / total for c in Component},
         assumed_universe_setups=sum(s.assumed_universe for s in setups),
         failed_engines=failures(setups), config=cfg, strategies=strategies,
-        suggested_min_buy_score=suggested_score(strategies),
+        suggested_min_buy_score=suggested_score(strategies), scope=scope,
     )  # fmt: skip
 
 
@@ -90,6 +91,7 @@ def markdown(report: Report) -> str:
         if score is not None
         else "Suggested minimum score for a BUY: none. The decision engine should stay at WATCH.",
         "",
+        *([report.scope, ""] if report.scope else []),
         "Results are net of brokerage, taxes, exchange charges, the bid/ask spread and slippage. "
         "Past results do not promise future ones. R is the planned loss at the stop.",
         "",

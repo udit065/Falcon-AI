@@ -2,6 +2,7 @@
 
     python -m falcon.backtest run --from 2026-07-01 --to 2026-12-24
     python -m falcon.backtest run --from 2026-12-01 RELIANCE TCS   only these stocks
+    python -m falcon.backtest run --from 2024-10-04 --test-stocks  the 50 stocks chosen beforehand
     python -m falcon.backtest run --demo                           made-up stocks, no data needed
     python -m falcon.backtest options --from 2026-11-15 RELIANCE   load listed options' history
     python -m falcon.backtest past                                 stock lists, options since 2024
@@ -48,6 +49,10 @@ def main(arguments: list[str] | None = None) -> int:
         if name == "run":
             command.add_argument("--to", dest="last", type=date.fromisoformat)
             command.add_argument("--demo", action="store_true", help="made-up stocks")
+            command.add_argument(
+                "--test-stocks", action="store_true",
+                help="the stocks most traded before the first past day, which `past` loads first",
+            )  # fmt: skip
             command.add_argument("--workers", type=int, default=0, help="0 is automatic")
             command.add_argument("--out", type=Path, default=Path("var/backtests"))
             command.add_argument(
@@ -77,12 +82,12 @@ def _say(text: str) -> None:
     print(text, file=sys.stderr, flush=True)
 
 
-def _finish(setups, days, cfg, out: Path) -> int:
+def _finish(setups, days, cfg, out: Path, picked: bool = False, scope: str | None = None) -> int:
     if not setups:
         print("Nothing to test: no stock had both a stock list and prices on these days.")
         return 1
     _say(f"Validating {len(setups)} setups.")
-    found = reports.build(setups, days, cfg, validate(setups, days, cfg))
+    found = reports.build(setups, days, cfg, validate(setups, days, cfg, picked), scope)
     page = reports.write(found, runner.run_folder(out, now()))
     print(reports.markdown(found).split("## Does each")[0])
     print(f"Full report: {page}")
@@ -105,14 +110,27 @@ def _demo(options) -> int:
 
 
 def _run(options) -> int:
+    symbols, scope = options.symbols, None
+    if options.test_stocks:
+        if symbols:
+            print("Give either --test-stocks or names, not both.")
+            return 2
+        chosen_on, symbols = runner.chosen_beforehand()
+        if not symbols or options.first < chosen_on:
+            print(f"--test-stocks needs `past` first, and a --from of {chosen_on} or later.")
+            return 2
+        scope = (
+            f"Tested on the {len(symbols)} stocks that were traded most before {chosen_on:%d %b %Y}"
+            ". It says nothing about other stocks."
+        )
     setups, days = runner.stored_setups(
-        options.first, options.last, options.out / "cache", symbols=options.symbols,
+        options.first, options.last, options.out / "cache", symbols=symbols,
         assume_universe=options.assume_universe, workers=options.workers, report=_say,
     )  # fmt: skip
     if not days:
         print("No stored stock list or prices for these days. See the README.")
         return 1
-    return _finish(setups, days, load(), options.out)
+    return _finish(setups, days, load(), options.out, bool(options.symbols), scope)
 
 
 def _past(options) -> int:

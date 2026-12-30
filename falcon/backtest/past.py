@@ -9,8 +9,10 @@ stopped at any moment, and goes on where it stopped. In this order:
 1. Every NSE share is asked for its past expiries. That gives the F&O stocks of every past
    day, also those that NSE has removed since, so that results are not biased to survivors.
 2. Prices of those stocks. The AI models can then be trained.
-3. Prices of futures and options, the newest half year first, and in it the most traded
-   stocks first. A day can be tested once every stock's options for that day are loaded.
+3. Prices of futures and options. First the whole time for the stocks of the first test
+   (`test_stocks`), because a test needs many days more than many stocks. Then the others, the
+   newest half year first. A day can be tested once the options of all tested stocks for that
+   day are loaded.
 """
 
 from __future__ import annotations
@@ -57,6 +59,7 @@ FUTURES_DAYS = 95  # A stock future is listed for three months.
 BLOCK = 6  # expiries loaded for every stock before older ones are begun
 WARM_UP_DAYS = 90  # stock prices that the engines need before the first tested day
 CHUNK = timedelta(days=27)
+TEST_STOCKS = 50  # provisional: fills the open positions, loaded in a quarter of the time
 # A split or bonus moves the stock's past prices, but not those of contracts that had expired.
 SAME_BASIS = 0.04  # A future is this close to its stock when neither was rescaled.
 STEADY = 0.06
@@ -161,6 +164,39 @@ def parse(record: dict[str, Any], symbol: str, share: str, expiry: date) -> Cont
         strike=None if kind == "FUT" else record["strike_price"], lot_size=record["lot_size"],
         tick_size=record["tick_size"] / 100, trading_symbol=record["trading_symbol"],
     )  # fmt: skip
+
+
+def test_stocks(engine: Engine, count: int = TEST_STOCKS) -> tuple[date, list[str]]:
+    """The stocks most traded in the 20 days before the first past stock list, and its day.
+
+    Choosing by what was known before the first tested day favours nobody. Today's most traded
+    stocks, or names picked by hand, would include those that did well since.
+    """
+    with session_factory(engine)() as session:
+        first = session.scalar(
+            select(func.min(UniverseMember.trade_date)).where(UniverseMember.source == SOURCE)
+        )
+        if first is None:
+            return date.max, []
+        members_ = session.execute(
+            select(UniverseMember.symbol, UniverseMember.instrument_key).where(
+                UniverseMember.trade_date == first
+            )
+        ).all()
+        turnover = {}
+        for symbol, key in members_:
+            query = (
+                select(CandleRow.close, CandleRow.volume)
+                .where(
+                    CandleRow.instrument_key == key, CandleRow.timeframe == Timeframe.D1.value,
+                    CandleRow.start < at(first, SESSION_OPEN),
+                )
+                .order_by(CandleRow.start.desc())
+                .limit(20)
+            )  # fmt: skip
+            traded = [close * volume for close, volume in session.execute(query)]
+            turnover[symbol] = median(traded) if traded else 0
+    return first, sorted(turnover, key=lambda s: (-turnover[s], s))[:count]
 
 
 def without_unfinished(
@@ -416,25 +452,29 @@ class PastLoader:
                 PastExpiryRow.done_at.is_(None), PastExpiryRow.expiry >= first
             )
             todo = {(s, e) for s, e in session.execute(query) if s in stocks}
-        expiries = sorted({e for _, e in todo}, reverse=True)
-        busiest = self._busiest(stocks)
+        _, chosen = test_stocks(self._engine)
+        tested = [s for s in chosen if s in stocks]
+        others = [s for s in self._busiest(stocks) if s not in tested]
         self._say(f"Step 3 of 3: options of {len(todo)} stock months.")
         began, done = time.monotonic(), 0
-        for i in range(0, len(expiries), BLOCK):
-            block = expiries[i : i + BLOCK]
-            for symbol in busiest:
-                own = [e for e in block if (symbol, e) in todo]
-                for expiry in own:
-                    self.load_expiry(symbol, stocks[symbol][0], expiry, listed)
-                    done += 1
-                if own:
-                    left = (time.monotonic() - began) / done * (len(todo) - done) / 3600
-                    self._say(
-                        f"  {done} of {len(todo)}: {symbol} {own[-1]:%b %Y} to {own[0]:%b %Y}. "
-                        f"About {left:.0f} hours left at this speed."
-                    )
-            self._say(f"All stocks are loaded for expiries from {block[-1]:%d %b %Y} on.")
-            self._save()
+        for group, name in ((tested, f"the {len(tested)} stocks of the first test"),
+                            (others, "all other stocks")):  # fmt: skip
+            expiries = sorted({e for s, e in todo if s in group}, reverse=True)
+            for i in range(0, len(expiries), BLOCK):
+                block = expiries[i : i + BLOCK]
+                for symbol in group:
+                    own = [e for e in block if (symbol, e) in todo]
+                    for expiry in own:
+                        self.load_expiry(symbol, stocks[symbol][0], expiry, listed)
+                        done += 1
+                    if own:
+                        left = (time.monotonic() - began) / done * (len(todo) - done) / 3600
+                        self._say(
+                            f"  {done} of {len(todo)}: {symbol} {own[-1]:%b %Y} to "
+                            f"{own[0]:%b %Y}. About {left:.0f} hours left at this speed."
+                        )
+                self._say(f"Loaded for {name}: expiries from {block[-1]:%d %b %Y} on.")
+                self._save()
 
     def _busiest(self, stocks: dict[str, tuple[str, list[date]]]) -> list[str]:
         """Most rupees traded a day first, over each stock's last 20 stored days."""
