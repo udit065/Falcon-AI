@@ -19,10 +19,12 @@ What modules 13 and 14 read, and what each site's terms say. Terms were checked 
 - **NSE**: its terms forbid automatic collection.
 - **FRED** (St. Louis Fed): not needed, because the agencies above publish the same figures themselves.
 
-## Not checked on real data
+## Checked on real data
 
-No Upstox token was available, and the cloud environment did not allow the other sites. The parsers follow the published formats and were tested on made-up answers only. On the first real run, check:
+On 30 December 2026 from a cloud session: US Treasury yields, the New York Fed's rate range, the European Central Bank's rate and the Federal Reserve's press releases were read correctly.
 
-1. That `python -m falcon.global_markets refresh` reports new closes for all ten instruments. Upstox does not document which day a foreign daily candle is stamped with; the code takes it as that market's own trading day.
-2. That the closes match another source for two or three days.
-3. That GDELT accepts all six searches in `config/news.yaml`.
+Not yet:
+
+- **US consumer prices.** The bureau refused, because its daily allowance without a key is shared by everyone behind one internet address, and the cloud's was used up. Until it answers, US inflation is UNKNOWN. It does not affect the score.
+- **GDELT.** It refused as well ("limit requests to one every 5 seconds") or could not be reached, probably for the same reason. World news, and so the whole news answer, stays UNKNOWN until a run succeeds. Check that it accepts all six searches in `config/news.yaml`.
+- **Upstox**, which needs the token. Check that `python -m falcon.global_markets refresh` reports new closes for all ten instruments and that they match another source for two or three days. Upstox does not document which day a foreign daily candle is stamped with; the code takes it as that market's own trading day.
