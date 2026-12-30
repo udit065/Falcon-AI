@@ -92,6 +92,20 @@ def test_doubt_mix_and_denial_have_no_direction():
         assert views and {v.turn for v in views} <= {N}, headline
 
 
+@pytest.mark.parametrize(("headline", "topic", "turn"), [
+    ("Oil Falls as Middle East Crude Flows Hold", "crude_oil", B),
+    ("Indian Shares Rally As Oil Prices Dip", "crude_oil", B),
+    ("Russia , Ukraine will swap 700 POWs", "military_conflict", B),
+    ("UAE , Iran foreign ministers meet amid de - escalation efforts", "middle_east", B),
+    ("Russia fires missiles on Kyiv , hours before New Year truce", "military_conflict", N),
+    ("Trump identifies the main reason a deal with Iran is impossible to get", "middle_east", N),
+    ("Tanker hit by projectile in Strait of Hormuz , UKMTO says", "shipping", W),
+])  # fmt: skip
+def test_headlines_of_30_december_2026_that_were_misread(headline, topic, turn):
+    views = views_of(untokenized(headline), CFG)
+    assert [v.turn for v in views if v.topic == topic] == [turn]
+
+
 def test_ordinary_words_are_not_topics():
     for headline in ("Tell us about life in China", "Actor wins award", "Warm winter ahead"):
         assert views_of(headline, CFG) == ()
