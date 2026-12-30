@@ -90,7 +90,7 @@ H, I and J can run in parallel. L can start on `FakeMarket` beside them. K comes
 |---|---|---|---|
 | **O. Institutional** | 10 | `institutional` | A. Disclosed and inferred activity are stored apart (`disclosed`). |
 | **P. Results and events** | 11, 12 | `fundamentals`, `events` | A |
-| **Q. Global and geopolitical** | 13, 14 | `global_markets`, `news` | A |
+| **Q. Global and geopolitical** | 13, 14 | `global_markets`, `news` | A. Sources and their terms are in [DATA_SOURCES.md](DATA_SOURCES.md). |
 | **R. Dashboard and Telegram** | 25 | `dashboard`, `telegram` | G for a first version, then L and N |
 | **S. Learning** | 24 | `learning` | N. It reports and suggests, and changes nothing. It concludes nothing before 100 closed paper trades (`config/learning.yaml`). |
 

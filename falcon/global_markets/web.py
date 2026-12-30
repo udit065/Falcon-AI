@@ -1,0 +1,105 @@
+"""Reads the few public sites that pieces 13 and 14 use. Nothing secret is ever sent.
+
+Everything that comes back is untrusted: it is size-limited here and parsed as data only.
+"""
+
+from __future__ import annotations
+
+import time
+import xml.etree.ElementTree as ET
+from collections.abc import Callable, Mapping
+from typing import Any
+from urllib.parse import urlsplit
+
+import httpx
+
+# Sites whose terms allow this use. The reasons are in docs/DATA_SOURCES.md.
+ALLOWED_HOSTS = frozenset(
+    {
+        "home.treasury.gov", "markets.newyorkfed.org", "api.bls.gov", "data-api.ecb.europa.eu",
+        "www.federalreserve.gov", "api.gdeltproject.org",
+    }
+)  # fmt: skip
+MAX_BYTES = 5_000_000
+
+
+class WebError(RuntimeError):
+    """The site did not give a usable answer."""
+
+
+class PublicWeb:
+    def __init__(
+        self,
+        timeout: float = 20,
+        *,
+        attempts: int = 3,
+        transport: httpx.BaseTransport | None = None,
+        sleep: Callable[[float], None] = time.sleep,
+        monotonic: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._attempts = attempts
+        self._sleep = sleep
+        self._monotonic = monotonic
+        self._last: dict[str, float] = {}
+        self._http = httpx.Client(
+            timeout=timeout, follow_redirects=False, transport=transport,
+            headers={"User-Agent": "falcon-ai"},
+        )  # fmt: skip
+
+    def close(self) -> None:
+        self._http.close()
+
+    def text(self, url: str, params: Mapping[str, str] | None = None, every: float = 0) -> str:
+        """`every` is the least number of seconds between two requests to that site."""
+        parts = urlsplit(url)
+        if parts.scheme != "https" or parts.netloc not in ALLOWED_HOSTS:
+            raise WebError(f"{parts.netloc} is not on the list of allowed sites.")
+        host, problem = parts.netloc, ""
+        for attempt in range(self._attempts):
+            if attempt:
+                self._sleep(5.0 * 2**attempt)
+            if every and host in self._last:
+                self._sleep(max(0.0, self._last[host] + every - self._monotonic()))
+            self._last[host] = self._monotonic()
+            try:
+                with self._http.stream("GET", url, params=params) as response:
+                    if response.status_code == 200:
+                        return self._body(host, response)
+                    problem = f"HTTP {response.status_code}"
+            except httpx.ProxyError as error:
+                raise WebError(f"{host}: the network refused the connection.") from error
+            except httpx.RequestError as error:
+                problem = type(error).__name__
+                continue
+            if response.status_code != 429 and response.status_code < 500:
+                break
+        raise WebError(f"{host}: {problem}.")
+
+    @staticmethod
+    def _body(host: str, response: httpx.Response) -> str:
+        body = bytearray()
+        for chunk in response.iter_bytes():
+            body += chunk
+            if len(body) > MAX_BYTES:
+                raise WebError(f"{host}: the answer is too large.")
+        return body.decode("utf-8-sig", errors="replace")
+
+
+def parse_xml(text: str) -> ET.Element:
+    """Refuses documents that define entities, which can blow up or read local files."""
+    if "<!DOCTYPE" in text or "<!ENTITY" in text:
+        raise WebError("The XML has a document type, which is not accepted.")
+    try:
+        return ET.fromstring(text)
+    except ET.ParseError as error:
+        raise WebError("The XML cannot be read.") from error
+
+
+def dig(data: Any, *path: str | int) -> Any:
+    """`data[a][b]...`, with a WebError instead of a crash when the shape is different."""
+    try:
+        for step in path:
+            data = data[step]
+    except (KeyError, IndexError, TypeError) as error:
+        raise WebError("The answer has an unexpected shape.") from error
+    return data

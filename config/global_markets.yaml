@@ -1,0 +1,79 @@
+# Module 13, global markets. The requirement document names what to follow but gives no numbers:
+# everything marked provisional is a starting value that has not been tested on real data.
+# Foreign markets are context only. Nothing here is traded.
+
+# Upstox's own keys, checked in its global.json.gz of 29 December 2026. `closes` is local time in
+# `zone`; summer time is handled by the zone. A close counts as known `close_delay_minutes` later.
+instruments:
+  sp500: {key: "GLOBAL_INDEX|^GSPC", label: S&P 500, zone: America/New_York, closes: "16:00"}
+  us_tech: {key: "GLOBAL_INDEX|IXIX", label: US Tech 100, zone: America/New_York, closes: "16:00"}
+  dow: {key: "GLOBAL_INDEX|^DJI", label: Dow Jones, zone: America/New_York, closes: "16:00"}
+  ftse: {key: "GLOBAL_INDEX|^FTSE", label: FTSE 100, zone: Europe/London, closes: "16:35"}
+  dax: {key: "GLOBAL_INDEX|^GDAXI", label: DAX, zone: Europe/Berlin, closes: "17:35"}
+  cac: {key: "GLOBAL_INDEX|^FCHI", label: CAC 40, zone: Europe/Paris, closes: "17:35"}
+  nikkei: {key: "GLOBAL_INDEX|^N225", label: Nikkei 225, zone: Asia/Tokyo, closes: "15:30"}
+  hang_seng: {key: "GLOBAL_INDEX|^HSI", label: Hang Seng, zone: Asia/Hong_Kong, closes: "16:10"}
+  # These two trade nearly all day; their day ends in New York.
+  brent: {key: "GLOBAL_INDICATOR|BZUSD", label: Brent crude, zone: America/New_York, closes: "17:00"}
+  usd_inr: {key: "GLOBAL_INDICATOR|USDINR", label: USD/INR, zone: America/New_York, closes: "17:00"}
+close_delay_minutes: 30         # provisional: Upstox passes some indices on 15 minutes late
+
+# What can move Indian stocks. Several instruments in one driver are averaged.
+drivers:
+  us_equities: {label: US shares, instruments: [sp500, dow]}
+  us_tech: {label: US technology shares, instruments: [us_tech]}
+  europe: {label: European shares, instruments: [ftse, dax, cac]}
+  asia: {label: Asian shares, instruments: [nikkei, hang_seng]}
+  crude: {label: Brent crude, instruments: [brent]}
+  usd_inr: {label: The dollar against the rupee, instruments: [usd_inr]}
+  us_yields: {label: The US 10-year yield, macro: us_10y}
+
+history_days: 130               # calendar days to read
+usual_sessions: 60              # provisional: the window that says what a usual move is
+min_sessions: 30                # provisional
+trend_sessions: 5               # provisional
+last_move_weight: 0.6           # provisional: the rest is the move over trend_sessions
+full_move: 1.5                  # provisional: a move this many times usual is a strong signal
+shock_moves: 3.0                # provisional: a warning from this many times the usual move
+max_age_hours: 100              # provisional: a weekend and one holiday
+max_daily_move_pct: 25          # a larger move is treated as a data error
+max_daily_move_points: 1.0      # the same for yields, in percentage points
+
+min_known: 0.6                  # provisional: share of a stock's exposure that must have data
+neutral_below: 0.15             # provisional
+
+# How a RISE in each driver usually affects a group of stocks: plus helps, minus hurts. The
+# directions are common economic reasoning and the sizes are guesses, so all are provisional.
+# The sizes of one line add up to 1. Sector names are those of config/sector.yaml.
+exposure:
+  market: {us_equities: 0.35, asia: 0.25, europe: 0.10, crude: -0.10, usd_inr: -0.10, us_yields: -0.10}
+  sectors:
+    it: {us_tech: 0.35, us_equities: 0.25, usd_inr: 0.25, us_yields: -0.15}
+    private_banks: {us_equities: 0.35, asia: 0.25, us_yields: -0.25, usd_inr: -0.15}
+    psu_banks: {us_equities: 0.35, asia: 0.25, us_yields: -0.25, usd_inr: -0.15}
+    financial_services: {us_equities: 0.35, asia: 0.25, us_yields: -0.25, usd_inr: -0.15}
+    pharma: {us_equities: 0.35, usd_inr: 0.40, europe: 0.25}
+    metals: {asia: 0.45, us_equities: 0.25, usd_inr: -0.15, europe: 0.15}
+    auto: {us_equities: 0.30, asia: 0.30, crude: -0.25, europe: 0.15}
+    cement: {us_equities: 0.30, asia: 0.30, crude: -0.40}
+    chemicals: {us_equities: 0.30, asia: 0.30, crude: -0.40}
+    realty: {us_equities: 0.40, asia: 0.25, us_yields: -0.35}
+  stocks:
+    # Producers gain from dearer crude; those who buy it or its products lose.
+    ONGC: {crude: 0.70, us_equities: 0.20, asia: 0.10}
+    OIL: {crude: 0.70, us_equities: 0.20, asia: 0.10}
+    BPCL: {crude: -0.60, us_equities: 0.20, usd_inr: -0.20}
+    HINDPETRO: {crude: -0.60, us_equities: 0.20, usd_inr: -0.20}
+    IOC: {crude: -0.60, us_equities: 0.20, usd_inr: -0.20}
+    INDIGO: {crude: -0.50, us_equities: 0.20, usd_inr: -0.30}
+    ASIANPAINT: {crude: -0.50, us_equities: 0.30, usd_inr: -0.20}
+
+# Decisions of the US Federal Reserve, 14:00 in New York. From its press release of 12 November
+# 2026; the October 2027 meeting is about strategy and announces no decision.
+fed_decisions_until: 2027-12-31
+fed_decisions: [2027-01-27, 2027-03-17, 2027-04-28, 2027-06-09, 2027-07-28, 2027-09-15, 2027-11-17]
+recent_change_days: 5           # provisional: how long a policy change is called recent
+macro_history_days: 900         # enough to compare with the same month a year ago
+macro_max_age_days: {us_10y: 6, fed_upper: 8, ecb_deposit: 8, us_cpi: 80}   # provisional
+
+request_timeout_seconds: 20
