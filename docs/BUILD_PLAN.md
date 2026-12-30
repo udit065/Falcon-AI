@@ -21,7 +21,7 @@ flowchart LR
   E -.same code.-> B[backtest]
 ```
 
-- **Interfaces** are in `falcon/contracts`. A piece imports from `falcon.contracts`, `falcon.core` and `falcon.testing`, never from another piece's package. The two exceptions are `pipeline` and `backtest`, which join pieces together.
+- **Interfaces** are in `falcon/contracts`. A piece imports from `falcon.contracts`, `falcon.core` and `falcon.testing`, never from another piece's package. The exceptions are `pipeline` and `backtest`, which join pieces together, and `ai` and `probability`, which learn from backtests and share the scoring of `decision`.
 - **Evidence engines** each expose `ENGINE` in their package's `__init__.py`. `falcon.core.registry` finds them, so no shared file is edited.
 - **`as_of` everywhere.** `MarketData` returns only what was known at that time, and only closed candles. Live runs and backtests use the same engines.
 - **Missing data is UNKNOWN.** `Evidence` refuses a strength without valid data. Unknown components add 0 to the score, and `coverage` shows how much of the 100 points had data. Never rescale the score to hide a gap.

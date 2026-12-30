@@ -37,6 +37,7 @@ from falcon.pipeline.config import load
 from falcon.pipeline.demo import DemoMarket
 from falcon.pipeline.scan import Row, Scanner, ScanResult, scan_time
 from falcon.pipeline.store import ScanStore
+from falcon.probability import ProbabilityEngine
 from falcon.strikes import SELECTOR
 from falcon.traps import DETECTOR
 from falcon.universe import StoredUniverse
@@ -173,7 +174,10 @@ def main(arguments: list[str] | None = None) -> int:
                 return 2
             stocks = [s for s in stocks if s.symbol in options.symbols]
         config = load()
-        decider = DecisionEngine(SELECTOR, DETECTOR, risk=account.AccountGate(engine, data))
+        decider = DecisionEngine(
+            SELECTOR, DETECTOR, risk=account.AccountGate(engine, data),
+            probability=ProbabilityEngine(),
+        )  # fmt: skip
         scanner = Scanner(data, universe, engines(), decider, ScanStore(engine), config)
         size = 1 if options.demo else workers.count(config.workers, len(stocks))
         if size == 1:

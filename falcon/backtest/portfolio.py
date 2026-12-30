@@ -70,14 +70,16 @@ class Run:
     skipped: Counter[str] = field(default_factory=Counter)
 
 
-def _bought_sold(outcome: Outcome, slippage_pct: float) -> tuple[float, float]:
+def bought_sold(outcome: Outcome, slippage_pct: float) -> tuple[float, float]:
     """Slippage worsens every fill except a target, which is a limit order."""
     slip = slippage_pct / 100
     sell = outcome.exit if outcome.why is Why.TARGET else outcome.exit * (1 - slip)
     return outcome.entry * (1 + slip), sell
 
 
-def _costs(cfg: BacktestConfig, outcome: Outcome, buy: float, sell: float, quantity: int) -> float:
+def round_trip_cost(
+    cfg: BacktestConfig, outcome: Outcome, buy: float, sell: float, quantity: int
+) -> float:
     entered = outcome.entry_at.astimezone(IST).date()
     left = outcome.exit_at.astimezone(IST).date()
     return order_cost(cfg, entered, buy * quantity, sell=False) + order_cost(
@@ -134,7 +136,7 @@ def run(
         else:
             assert candidate.contract is not None
             outcome, lot = candidate.outcomes[choice.exit], candidate.contract.lot_size
-            buy, sell = _bought_sold(outcome, slippage)
+            buy, sell = bought_sold(outcome, slippage)
             risk = (buy - outcome.stop) * lot
             lots = min(
                 int(base * limits.risk_per_trade_pct / 100 // risk),
@@ -150,7 +152,7 @@ def run(
             trade = Trade(
                 symbol=setup.symbol, side=view.side, as_of=setup.as_of,  # type: ignore[arg-type]
                 regime=setup.regime, outcome=outcome, quantity=quantity, buy=buy, sell=sell,
-                costs=_costs(cfg, outcome, buy, sell, quantity), score=view.score,
+                costs=round_trip_cost(cfg, outcome, buy, sell, quantity), score=view.score,
                 assumed_universe=setup.assumed_universe,
             )  # fmt: skip
             cash -= buy * quantity

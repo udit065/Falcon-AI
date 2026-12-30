@@ -42,6 +42,7 @@ def _start(database_url: str) -> None:
     from falcon.pipeline.account import AccountGate
     from falcon.pipeline.config import load
     from falcon.pipeline.scan import Scanner
+    from falcon.probability import ProbabilityEngine
     from falcon.strikes import SELECTOR
     from falcon.traps import DETECTOR
     from falcon.universe import StoredUniverse
@@ -50,7 +51,9 @@ def _start(database_url: str) -> None:
     logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(levelname)s %(message)s")
     engine = make_engine(database_url)
     data = DbMarketData(engine, load_data_config())
-    decider = DecisionEngine(SELECTOR, DETECTOR, risk=AccountGate(engine, data))
+    decider = DecisionEngine(
+        SELECTOR, DETECTOR, risk=AccountGate(engine, data), probability=ProbabilityEngine()
+    )
     _scanner = Scanner(data, StoredUniverse(engine), engines(), decider, None, load())
 
 
