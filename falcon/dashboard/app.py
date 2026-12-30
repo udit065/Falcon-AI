@@ -112,10 +112,14 @@ def theme() -> str:
 def theme_button() -> None:
     """The theme belongs to the whole dashboard, which only its owner opens."""
     other = look.LIGHT if theme() == look.DARK else look.DARK
-    _, right = st.columns([6, 1])
     icon = "☀️" if other == look.LIGHT else "🌙"
-    if right.button(f"{icon} {other.capitalize()}", key="theme", help=f"Use the {other} theme",
-                    width="stretch"):  # fmt: skip
+    # As wide as its words: in a column they were cut off in a narrow window.
+    with st.container(horizontal=True, horizontal_alignment="right"):
+        pressed = st.button(
+            f"{icon} {other.capitalize()}", key="theme", help=f"Use the {other} theme",
+            width="content",
+        )  # fmt: skip
+    if pressed:
         look.choose(other)
         for name, value in look.options(other).items():
             streamlit_config.set_option(name, value)
