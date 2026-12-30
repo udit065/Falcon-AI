@@ -1,6 +1,7 @@
 """Which stored signals to send, and the record of what was sent.
 
-An alert is sent while its signal is valid, once. If the connection breaks just after
+A BUY, HOLD or EXIT has a message of its own. The setups on watch from one scan share
+one. An alert is sent while its signal is valid, once. If the connection breaks just after
 Telegram took a message, the alert can arrive twice: that is better than not at all.
 """
 
@@ -9,7 +10,8 @@ from __future__ import annotations
 import json
 import logging
 import os
-from collections.abc import Callable
+from collections import defaultdict
+from collections.abc import Callable, Iterable
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -18,7 +20,7 @@ from falcon.core.clock import IST, now
 from falcon.dashboard.read import Reader, made_up
 from falcon.telegram.client import Telegram, TelegramError
 from falcon.telegram.config import TelegramConfig
-from falcon.telegram.message import fitted
+from falcon.telegram.message import fitted, watch_list
 
 log = logging.getLogger(__name__)
 LOOK_BACK = timedelta(days=1)  # no signal is valid for longer
@@ -38,8 +40,8 @@ class Sent:
     def __contains__(self, key: str) -> bool:
         return key in self._keys
 
-    def add(self, key: str, moment: datetime) -> None:
-        self._keys[key] = moment.isoformat()
+    def add(self, keys: Iterable[str], moment: datetime) -> None:
+        self._keys |= dict.fromkeys(keys, moment.isoformat())
         oldest = moment - KEEP
         self._keys = {k: t for k, t in self._keys.items() if datetime.fromisoformat(t) >= oldest}
         self._path.parent.mkdir(parents=True, exist_ok=True)
@@ -70,6 +72,7 @@ class Alerts:
         self._sent = sent
         self._config = config
         self._clock = clock
+        self._progress: tuple[datetime | None, int] | None = None
 
     def due(self) -> list[Signal]:
         moment = self._clock()
@@ -82,16 +85,36 @@ class Alerts:
         return list(found.values())
 
     def send(self) -> int:
-        """Sends what is due. Stops at the first failure; the rest stays due."""
-        count = 0
+        """Sends what is due. Stops at the first failure; the rest stays due.
+
+        The setups on watch from one scan go out together, once that scan has ended.
+        """
+        if not self._reader.ready():
+            return 0
+        due = []
         for signal in self.due():
             if made_up([signal]):
                 log.warning("Not sent: the signal for %s has made-up prices.", signal.symbol)
-                continue
-            self._telegram.send(fitted(signal, self._config.max_lines))
-            self._sent.add(key(signal), self._clock())
-            count += 1
-        return count
+            else:
+                due.append(signal)
+        messages, watch = [], defaultdict(list)
+        for signal in due:
+            if signal.decision is Decision.WATCH:
+                watch[signal.as_of].append(signal)
+            else:
+                messages.append((fitted(signal, self._config.max_lines), [signal]))
+        if self._scan_ended():
+            for found in watch.values():
+                messages += watch_list(found)
+        for text, signals in messages:
+            self._telegram.send(text)
+            self._sent.add([key(s) for s in signals], self._clock())
+        return len(messages)
+
+    def _scan_ended(self) -> bool:
+        """A scan stores its stocks one by one, so it has ended when no more were added."""
+        before, self._progress = self._progress, self._reader.progress()
+        return before == self._progress
 
 
 def follow(alerts: Alerts, config: TelegramConfig, sleep: Callable[[float], None]) -> None:

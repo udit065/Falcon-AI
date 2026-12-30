@@ -129,6 +129,15 @@ class Reader:
                 select(func.max(SignalRow.as_of)).where(SignalRow.dedupe_key.like(SCANS))
             )
 
+    def progress(self) -> tuple[datetime | None, int]:
+        """The newest scan and its stocks so far. While a scan runs, the number grows."""
+        newest = self.newest()
+        with self._sessions() as session:
+            count = select(func.count()).where(
+                SignalRow.dedupe_key.like(SCANS), SignalRow.as_of == newest
+            )
+            return newest, session.scalar(count) or 0
+
     def scan(self) -> Scan | None:
         """The scanner stores stocks one at a time, so a scan can be read while it runs.
         Until it is done, the other stocks keep their signal from the scan before it."""

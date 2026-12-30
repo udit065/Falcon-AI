@@ -1,0 +1,257 @@
+import os
+import sys
+import time
+from datetime import date, datetime, timedelta
+
+import pytest
+
+from falcon.core.clock import IST
+from falcon.core.db import CandleRow, UniverseMember, create_all, make_engine, session_factory
+from falcon.start.__main__ import write_env
+from falcon.start.config import StartConfig, load
+from falcon.start.day import Day, Done, last_finished
+from falcon.start.processes import Program, only_one
+from falcon.start.stored import Stored
+
+MONDAY = date(2026, 12, 28)
+STOCKS, FUTURES = [f"NSE_EQ|{i}" for i in range(245)], [f"NSE_FO|{i}" for i in range(450)]
+SCAN = "Scan of 28 Dec 2026 10:00 IST: 224 stocks, 0 BUY, 5 WATCH"
+
+
+def at(clock, day=MONDAY):
+    return datetime.combine(day, datetime.strptime(clock, "%H:%M").time(), IST)  # noqa: DTZ007
+
+
+class World:
+    """Stands in for the database and the programs, and moves the clock."""
+
+    def __init__(self, path, start, *, minutes=None, codes=None, config=None, **options):
+        self.moment, self.path = start, path
+        self.minutes, self.codes = minutes or {}, codes or {}
+        self.listed = self.moment.date() - timedelta(days=3)
+        self.fresh, self.scan_stored = True, True
+        self.done_history = None
+        self.log, self.said = [], []
+        self.running = {}
+        options = {"prices": True, "alerts": True, **options}
+        self.day = Day(
+            self, self.run, Done(path / "start.json"), config or StartConfig(), self.said.append,
+            **options,
+        )  # fmt: skip
+
+    def list_day(self):
+        return self.listed
+
+    def late(self, day):
+        return ([], []) if self.done_history == day else (STOCKS, FUTURES)
+
+    def prices_fresh(self, moment):
+        return self.fresh
+
+    def has_scan(self):
+        return self.scan_stored
+
+    def run(self, name, arguments, keep_log=False):
+        world = self
+        started = self.moment
+        self.log.append((f"{started:%H:%M}", name, len(arguments)))
+        lasts = self.minutes.get(name, 2 if name in ("scan", "list", "world", "history") else None)
+        code = self.codes.get(name, 0)
+
+        class Running:
+            stopped = False
+
+            def code(self):
+                if self.stopped:
+                    return -1
+                over = lasts is not None and world.moment >= started + timedelta(minutes=lasts)
+                return code if over else None
+
+            def lines(self):
+                if name == "scan":
+                    return [SCAN]
+                return ["open at http://localhost:8501."] if name == "dashboard" else ["why"]
+
+            def stop(self, *, asked=False):
+                self.stopped = True
+                world.log.append((f"{world.moment:%H:%M}", f"stop {name}", 0))
+
+        if name == "list" and code == 0:
+            self.listed = started.date()
+        return Running()
+
+    def until(self, clock, day=None):
+        end = at(clock, day or self.moment.date())
+        while self.moment < end:
+            self.day.tick(self.moment)
+            self.moment += timedelta(seconds=15)
+        return self
+
+    def times(self, name):
+        return [when for when, what, _ in self.log if what == name]
+
+
+SHORT = {"events": 1, "results": 1, "investors": 1}
+
+
+def test_a_whole_day(tmp_path):
+    world = World(tmp_path, at("06:20"), minutes=SHORT).until("23:00")
+    first = [name for _, name, _ in world.log[:6]]
+    assert first == ["dashboard", "alerts", "list", "world", "history", "scan"]
+    assert world.times("live") == ["09:00"]
+    scans = world.times("scan")
+    assert scans[1:4] == ["09:25", "09:35", "09:45"] and scans[-2] == "15:25"
+    assert len(scans) == 39  # 37 in market hours, one on Friday's and one on today's closing prices
+    assert world.times("history")[1] == "15:50" < scans[-1] < world.times("events")[1]
+    assert world.times("investors")[1:] == ["19:30"]
+    assert world.times("stop live") == ["15:50"]
+    assert world.times("dashboard") == ["06:20"]
+
+
+@pytest.mark.parametrize(
+    "start, instruments", [("06:20", 695), ("08:50", 245), ("11:00", 245), ("16:30", 695)]
+)
+def test_futures_history_waits_when_the_market_is_near(tmp_path, start, instruments):
+    world = World(tmp_path, at(start)).until("23:00")
+    sizes = [size - 2 for _, name, size in world.log if name == "history"]
+    assert sizes[0] == instruments and sizes[-1] == 695  # The evening loads everything.
+
+
+def test_live_prices_wait_for_the_history_and_scans_for_live_prices(tmp_path):
+    world = World(tmp_path, at("11:00"), minutes={"history": 7})
+    world.fresh = False
+    world.until("11:40")
+    assert world.times("history") == ["11:04"] and world.times("live") == ["11:11"]
+    assert world.times("scan") == []
+    assert sum("market holiday" in text for text in world.said) == 1
+    world.fresh = True
+    world.until("11:44")
+    assert world.times("scan") == ["11:40"]
+
+
+def test_the_first_scan_waits_until_live_prices_have_filled_in(tmp_path):
+    world = World(tmp_path, at("11:00"), minutes={"history": 7}).until("11:40")
+    assert world.times("live") == ["11:11"] and world.times("scan") == ["11:21", "11:25", "11:35"]
+
+
+def test_a_restart_repeats_nothing_that_is_done(tmp_path):
+    World(tmp_path, at("16:00"), minutes=SHORT).until("20:00")
+    again = World(tmp_path, at("20:01"), minutes=SHORT)
+    again.listed = MONDAY
+    again.until("23:00")
+    assert [name for _, name, _ in again.log] == ["dashboard", "alerts"]
+
+
+def test_the_weekend_catches_up_once_and_has_no_market_programs(tmp_path):
+    saturday = date(2027, 1, 2)
+    world = World(tmp_path, at("10:00", saturday), minutes=SHORT).until("18:00")
+    names = [name for _, name, _ in world.log]
+    assert names == [
+        "dashboard", "alerts", "history", "scan", "events", "results", "investors",
+    ]  # fmt: skip
+
+
+def test_failed_work_waits_before_the_next_try_and_does_not_stop_the_rest(tmp_path):
+    world = World(tmp_path, at("11:00"), codes={"history": 2, "live": 2}, minutes={"live": 0})
+    world.until("12:00")
+    assert len(world.times("history")) == 1
+    assert any("PROBLEM: history" in text for text in world.said)
+    lives = len(world.times("live"))
+    assert 10 <= lives <= 20  # It is started again, with growing pauses.
+    assert sum("Live prices stopped" in text for text in world.said) == 2
+    evening = World(tmp_path, at("16:00"), codes={"history": 2}).until("18:00")
+    assert len(evening.times("history")) == 4 and evening.times("scan") == []
+
+
+def test_the_dashboard_moves_from_made_up_stocks_to_the_first_scan(tmp_path):
+    world = World(tmp_path, at("10:00"))
+    world.day._made_up = True
+    world.until("10:40")
+    assert len(world.times("dashboard")) == 2 and len(world.times("stop dashboard")) == 1
+
+
+def test_without_tokens_only_the_dashboard_runs(tmp_path):
+    world = World(tmp_path, at("08:00"), prices=False, alerts=False).until("20:00")
+    assert [name for _, name, _ in world.log] == ["dashboard"]
+
+
+def test_stopping_stops_everything(tmp_path):
+    world = World(tmp_path, at("09:00")).until("09:25")
+    world.day.tick(at("09:26"))
+    world.day.stop()
+    assert {n for _, n, _ in world.log if n.startswith("stop")} >= {
+        "stop dashboard", "stop alerts", "stop live", "stop news", "stop scan",
+    }  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "moment, expected",
+    [
+        (at("15:49"), date(2026, 12, 25)), (at("15:50"), MONDAY),
+        (at("12:00", date(2027, 1, 3)), date(2027, 1, 1)),
+    ],
+)  # fmt: skip
+def test_last_finished(moment, expected):
+    assert last_finished(moment) == expected
+
+
+def test_what_the_database_has(tmp_path, monkeypatch):
+    url = f"sqlite:///{tmp_path / 'x.sqlite'}"
+    monkeypatch.setenv("DATABASE_URL", url)
+    engine = make_engine(url)
+    create_all(engine)
+    seen = at("16:00")
+
+    def bar(key, frame, start, source="upstox-history"):
+        return CandleRow(instrument_key=key, timeframe=frame, start=start, open=1, high=1, low=1,
+                         close=1, volume=1, source=source, data_ts=start, received_ts=seen,
+                         status="VALID")  # fmt: skip
+
+    with session_factory(engine).begin() as session:
+        for name in "AB":
+            session.add(
+                UniverseMember(trade_date=MONDAY, symbol=name, instrument_key=f"NSE_EQ|{name}",
+                               eligible=True, reason=None, source="x", data_ts=seen,
+                               received_ts=seen, status="VALID")
+            )  # fmt: skip
+        session.add(bar("NSE_EQ|A", "1d", at("09:15")))
+        session.add(bar("NSE_EQ|A", "5m", at("10:00"), "upstox-feed"))
+    engine.dispose()
+    stored = Stored()
+    stocks, futures = stored.late(MONDAY)
+    assert "NSE_EQ|B" in stocks and "NSE_EQ|A" not in stocks and futures == []
+    assert stored.list_day() == MONDAY and not stored.has_scan()
+    assert stored.prices_fresh(at("10:10")) and not stored.prices_fresh(at("10:16"))
+    stored.close()
+
+
+def test_a_program_is_logged_and_stopped(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    ended = Program("one", ["platform"])
+    while ended.code() is None:
+        time.sleep(0.05)
+    assert ended.code() == 0 and ended.lines()
+    serving = Program("two", ["http.server", "0", "--bind", "127.0.0.1"])
+    assert serving.code() is None
+    serving.stop()
+    assert serving.code() is not None
+
+
+def test_only_one_window(tmp_path):
+    first = only_one(tmp_path / "lock")
+    assert first and only_one(tmp_path / "lock") is None
+    first.close()
+    assert only_one(tmp_path / "lock")
+
+
+@pytest.mark.parametrize("end", ["\n", "\r\n"])
+def test_the_chat_id_changes_one_line_of_the_env_file(tmp_path, end):
+    path = tmp_path / ".env"
+    path.write_bytes(end.join(["\ufeffA=1", "TELEGRAM_CHAT_ID=", "B=ü"]).encode())
+    write_env("TELEGRAM_CHAT_ID", "42", path)
+    assert path.read_bytes().decode() == end.join(["\ufeffA=1", "B=ü", "TELEGRAM_CHAT_ID=42", ""])
+    assert os.listdir(tmp_path) == [".env"]
+
+
+def test_the_settings_file_is_valid():
+    assert load().scan_every_minutes >= 5 and sys.version_info >= (3, 12)

@@ -27,7 +27,7 @@ from falcon.telegram.__main__ import main
 from falcon.telegram.alerts import Alerts, Sent, follow
 from falcon.telegram.client import Telegram, TelegramError
 from falcon.telegram.config import TelegramConfig, load
-from falcon.telegram.message import MAX_LENGTH, fitted
+from falcon.telegram.message import MAX_LENGTH, fitted, watch_list
 
 TOKEN = "123456:SECRET-token"
 NOON = datetime(2026, 12, 28, 12, 0, tzinfo=IST)
@@ -154,9 +154,55 @@ def test_watch_is_off_and_then_once_a_day(db, tmp_path):
     later = NOON + timedelta(minutes=5)
     for at in (NOON, later):
         ScanStore(db).save(signal(decision=Decision.WATCH, at=at))
-    assert alerts(db, tmp_path, Chat(), later).send() == 0
-    assert alerts(db, tmp_path, Chat(), later, include_watch=True).send() == 1
-    assert alerts(db, tmp_path, Chat(), later, include_watch=True).send() == 0
+    off = alerts(db, tmp_path, Chat(), later)
+    assert [off.send(), off.send()] == [0, 0]
+    on = alerts(db, tmp_path, Chat(), later, include_watch=True)
+    assert [on.send(), on.send(), on.send()] == [0, 1, 0]
+    again = alerts(db, tmp_path, Chat(), later, include_watch=True)
+    assert [again.send(), again.send()] == [0, 0]
+
+
+def test_the_setups_of_one_scan_are_one_message_after_the_scan(db, tmp_path):
+    chat = Chat()
+    run = alerts(db, tmp_path, chat, include_watch=True)
+    ScanStore(db).save(signal("BUYME"))
+    for symbol, score in (("LOW", 30), ("HIGH", 45)):
+        assert run.send() == (symbol == "LOW")  # The BUY goes at once, the scan is still running.
+        ScanStore(db).save(signal(symbol, Decision.WATCH, score=score))
+    assert [run.send(), run.send(), run.send()] == [0, 1, 0]
+    text = chat.texts[1]
+    assert "BUY CE: BUYME" in chat.texts[0] and len(chat.texts) == 2
+    assert text.index("HIGH") < text.index("LOW")
+    for part in (
+        "2 new setups (not buy signals)", "1200 CE, 25 Jan", "9.90 to 10.10", "stop 7.00",
+        "13.00 / 16.00 / 20.00", "score 45", "UNKNOWN", "12:15", "Paper trade only",
+    ):  # fmt: skip
+        assert part in text
+
+
+def test_a_long_watch_list_is_split_and_loses_nothing():
+    signals = [signal(f"S{i:03}", Decision.WATCH, score=i % 50) for i in range(120)]
+    parts = watch_list(signals)
+    assert 1 < len(parts) < 6 and all(len(text) <= MAX_LENGTH for text, _ in parts)
+    assert sorted(s.symbol for _, held in parts for s in held) == [s.symbol for s in signals]
+    assert len(watch_list(signals[:25])) == 1
+
+
+def test_after_the_close_an_alert_says_so_and_names_no_end():
+    late = signal(decision=Decision.WATCH, at=NOON.replace(hour=16))
+    for found in (fitted(late), watch_list([late, late])[0][0]):
+        assert "The market is closed: these are closing prices" in found
+        assert "valid until" not in found
+    assert "closing prices" not in fitted(signal())
+
+
+def test_real_risks_come_before_gaps_in_the_data():
+    gaps = (
+        "price_momentum: 1h candles: 69 bars missing inside sessions",
+        "The probability of reaching the targets is UNKNOWN.",
+    )
+    found = fitted(signal(risk_warnings=(*gaps, "Little room: resistance at 105")), 1)
+    assert "Little room" in found and "69 bars" not in found
 
 
 def test_a_failed_alert_stays_due(db, tmp_path):
@@ -229,6 +275,6 @@ def test_without_a_token_nothing_is_sent(command, monkeypatch, tmp_path, capsys)
 
 
 def test_the_settings_file_is_valid_and_no_trade_cannot_be_sent():
-    assert load().include_watch is False
+    assert load().include_watch is True
     with pytest.raises(ValidationError):
         TelegramConfig(send=("NO TRADE",))

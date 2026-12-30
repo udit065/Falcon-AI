@@ -91,6 +91,19 @@ def readable(text: str) -> str:
     return _NAME.sub(lambda found: _NAMES[found[1]], text)
 
 
+# Warnings about what Falcon could not see, not about the trade itself.
+_ABOUT_DATA = re.compile(
+    r" candles: \d|unknown|not validated|no candles|too little (history|is known)|left out"
+    r"|not included yet|could be read|has only|no usable|not cover",
+    re.IGNORECASE,
+)
+
+
+def risks(signal: Signal) -> list[str]:
+    """What speaks against the trade first, then the gaps in the data."""
+    return sorted(signal.risk_warnings, key=lambda text: bool(_ABOUT_DATA.search(text)))
+
+
 def main_reason(signal: Signal) -> str:
     """For a WATCH, the first thing that keeps it from being a BUY."""
     if signal.decision is Decision.WATCH and (missing := missing_for_buy(signal)):
