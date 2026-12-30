@@ -14,12 +14,8 @@ import numpy as np
 
 from falcon.contracts import Candle, DataStatus, MarketData, Provenance, Timeframe
 from falcon.core.clock import IST, SESSION_CLOSE, SESSION_OPEN, bar_close
+from falcon.data.sessions import bar_starts
 from falcon.technical.indicators import Array
-
-
-def bar_starts(day: date, timeframe: Timeframe) -> list[datetime]:
-    first = datetime.combine(day, SESSION_OPEN, IST)
-    return [first + timedelta(minutes=m) for m in range(0, 375, timeframe.minutes)]
 
 
 @dataclass(frozen=True)
@@ -85,15 +81,17 @@ class Loaded:
 
 
 def _expected_start(
-    timeframe: Timeframe, as_of: datetime, grace: timedelta, previous_session: date | None
-) -> datetime | None:
+    key: str, timeframe: Timeframe, as_of: datetime, grace: timedelta,
+    previous_session: date | None,
+) -> datetime | None:  # fmt: skip
     """The newest bar that should exist by now, or None if that needs a holiday calendar."""
     today = as_of.astimezone(IST).date()
     if today.weekday() < 5:
-        due = [s for s in bar_starts(today, timeframe) if bar_close(s, timeframe) <= as_of - grace]
+        starts = bar_starts(key, today, timeframe)
+        due = [s for s in starts if bar_close(s, timeframe) <= as_of - grace]
         if due:
             return due[-1]
-    return bar_starts(previous_session, timeframe)[-1] if previous_session else None
+    return bar_starts(key, previous_session, timeframe)[-1] if previous_session else None
 
 
 def load(
@@ -123,7 +121,7 @@ def load(
         local = candle.start.astimezone(IST)
         in_session = SESSION_OPEN <= local.time() < SESSION_CLOSE
         if timeframe is Timeframe.D1:  # Some sources stamp daily bars at midnight.
-            local, in_session = bar_starts(local.date(), timeframe)[0], True
+            local, in_session = bar_starts(key, local.date(), timeframe)[0], True
         if not in_session or bar_close(local, timeframe) > as_of:
             outside += 1
             continue
@@ -141,7 +139,8 @@ def load(
         return refuse(DataStatus.UNKNOWN, "none available")
 
     bars = Bars.of(timeframe, [found[s] for s in sorted(found)])
-    expected = _expected_start(timeframe, as_of, timedelta(minutes=grace_minutes), previous_session)
+    grace = timedelta(minutes=grace_minutes)
+    expected = _expected_start(key, timeframe, as_of, grace, previous_session)
     if expected is not None:
         old = bars.start[-1] < expected
     else:
@@ -153,13 +152,12 @@ def load(
 
     # Completeness is judged on whole sessions after the first, which `limit` may have cut.
     days = bars.sessions()
-    due = sum(
-        bar_close(s, timeframe) <= bars.end for d in days[1:] for s in bar_starts(d, timeframe)
-    )
-    have = sum(s.date() != days[0] for s in bars.start)
-    quality = min(1.0, have / due) if due else 1.0
-    if quality < 1:
-        warnings.append(f"{timeframe} candles: {due - have} bars missing inside sessions")
+    newest = bars.start[-1]
+    due = {s for d in days[1:] for s in bar_starts(key, d, timeframe) if s <= newest}
+    missing = len(due - found.keys())
+    quality = 1 - missing / len(due) if due else 1.0
+    if missing:
+        warnings.append(f"{timeframe} candles: {missing} bars missing inside sessions")
     return Loaded(timeframe, bars, DataStatus.VALID, tuple(warnings), quality)
 
 
