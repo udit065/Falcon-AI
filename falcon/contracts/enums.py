@@ -12,7 +12,12 @@ class Timeframe(StrEnum):
 
     @property
     def minutes(self) -> int:
-        return {"5m": 5, "15m": 15, "1h": 60, "4h": 240, "1d": 375}[self.value]
+        return _MINUTES[self]
+
+
+_MINUTES = {
+    Timeframe.M5: 5, Timeframe.M15: 15, Timeframe.H1: 60, Timeframe.H4: 240, Timeframe.D1: 375,
+}  # fmt: skip
 
 
 class OptionType(StrEnum):

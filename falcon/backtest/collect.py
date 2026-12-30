@@ -92,12 +92,16 @@ class Collector:
         stocks = [
             s for s in self._universe.stocks(day) if symbols is None or s.symbol in symbols
         ]
-        return [
-            setup
-            for clock in sorted(self._cfg.scan_times)
-            for stock in stocks
-            if (setup := self.setup(stock, at(day, clock), calendar)) is not None
-        ]
+        found = []
+        # Time by time, because the engines read the whole market once for each time.
+        for clock in sorted(self._cfg.scan_times):
+            for stock in stocks:
+                setup = self.setup(stock, at(day, clock), calendar)
+                if setup is not None:
+                    found.append(setup)
+                if hasattr(self._data, "forget"):  # The next stock needs none of this.
+                    self._data.forget()
+        return found
 
     def setup(self, stock: Stock, as_of: datetime, calendar: Sequence[date]) -> Setup | None:
         """None when the stock was not trading then."""
