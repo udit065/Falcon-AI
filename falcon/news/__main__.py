@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import sys
 import time
+from datetime import datetime
 
 from falcon.contracts import Stock
 from falcon.core.clock import IST, now
@@ -59,10 +60,10 @@ def refresh_companies(store: ExternalStore, client: UpstoxClient, keys: dict[str
     return not failed
 
 
-def refresh_world(store: ExternalStore, web: PublicWeb) -> bool:
+def refresh_world(store: ExternalStore, web: PublicWeb, last: datetime | None = None) -> bool:
     good = True
     try:
-        items = gdelt(web, ENGINE.config, now())
+        items = gdelt(web, ENGINE.config, now(), last)
     except WebError as error:  # Not stored: half a look-up would pass for a whole one.
         print(f"World news: {error}", file=sys.stderr)
         return False
@@ -125,8 +126,9 @@ def main(arguments: list[str] | None = None) -> int:
         store = ExternalStore(engine, config, log)
         while True:
             keys = stock_keys(engine)
+            last = DbMarketData(engine, config).external_checked(WORLD_NEWS, None, now())
             # Both run, whatever happens to the first.
-            good = [refresh_companies(store, client, keys), refresh_world(store, web)]
+            good = [refresh_companies(store, client, keys), refresh_world(store, web, last)]
             log.flush()
             if options.command == "refresh":
                 return 0 if all(good) else 1

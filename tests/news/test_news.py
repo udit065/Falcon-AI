@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gzip
 import json
 from datetime import UTC, datetime, timedelta
 
@@ -24,7 +25,7 @@ from falcon.news.stories import (
     valid_until,
     views_of,
 )
-from falcon.news.words import MAX_HEADING, Words, clean, untokenized
+from falcon.news.words import MAX_HEADING, Words, clean
 from falcon.testing import FakeMarket, WithExternal
 
 CFG = load()
@@ -95,14 +96,17 @@ def test_doubt_mix_and_denial_have_no_direction():
 @pytest.mark.parametrize(("headline", "topic", "turn"), [
     ("Oil Falls as Middle East Crude Flows Hold", "crude_oil", B),
     ("Indian Shares Rally As Oil Prices Dip", "crude_oil", B),
-    ("Russia , Ukraine will swap 700 POWs", "military_conflict", B),
-    ("UAE , Iran foreign ministers meet amid de - escalation efforts", "middle_east", B),
-    ("Russia fires missiles on Kyiv , hours before New Year truce", "military_conflict", N),
+    ("Russia, Ukraine will swap 700 POWs", "military_conflict", B),
+    ("UAE, Iran foreign ministers meet amid de-escalation efforts", "middle_east", B),
+    ("Russia fires missiles on Kyiv, hours before New Year truce", "military_conflict", N),
     ("Trump identifies the main reason a deal with Iran is impossible to get", "middle_east", N),
-    ("Tanker hit by projectile in Strait of Hormuz , UKMTO says", "shipping", W),
+    ("Trump says 'strong feeling' Putin wants to end Ukraine war", "military_conflict", B),
+    ("Tanker hit by projectile in Strait of Hormuz, UKMTO says", "shipping", W),
+    ("Russia bombards Kyiv with missiles hours before 2nd holiday ceasefire",
+     "military_conflict", N),
 ])  # fmt: skip
 def test_headlines_of_30_december_2026_that_were_misread(headline, topic, turn):
-    views = views_of(untokenized(headline), CFG)
+    views = views_of(headline, CFG)
     assert [v.turn for v in views if v.topic == topic] == [turn]
 
 
@@ -152,6 +156,19 @@ def test_lookalike_sites_are_not_trusted():
 
 
 # Duplicates and time
+
+
+def test_only_the_use_of_nuclear_weapons_is_critical():
+    kim = "North Korean leader says nuclear weapons expansion protects his country"
+    assert stories(both(kim), CFG, False)[0].impact is Impact.MEDIUM
+    strike = "Israel strikes Iran nuclear sites"
+    assert stories(both(strike), CFG, False)[0].impact is Impact.CRITICAL
+
+
+def test_two_addresses_of_one_outlet_do_not_confirm_each_other():
+    told = [item("Israel strikes Iran", "bbc.co.uk"), item("Israel strikes Iran", "bbc.com", 5)]
+    one, = stories(told, CFG, False)
+    assert not one.verified and len(one.outlets) == 1
 
 
 def test_copies_are_one_story_dated_from_the_first():
@@ -281,7 +298,6 @@ def test_cleaning():
     assert clean("A &lt;b&gt;big&lt;/b&gt;\u202e  deal\n\x00now") == "A big deal now"
     assert len(clean("x" * 10_000)) == MAX_HEADING
     assert clean(None) == clean(5) == ""
-    assert untokenized("U . S . , China agree : tariffs cut") == "U.S., China agree: tariffs cut"
 
 
 def test_word_lists():
@@ -343,32 +359,70 @@ def web(answer) -> PublicWeb:
     return PublicWeb(transport=httpx.MockTransport(answer), sleep=lambda s: None)
 
 
-def test_gdelt_keeps_only_what_fits_a_topic():
-    rows = [
-        {"title": "Israel strikes Iran", "url": "https://bbc.com/1",
-         "seendate": "20261230T040000Z"},
-        {"title": "Israel strikes Iran", "url": "https://bbc.com/1?a=b",
-         "seendate": "20261230T030000Z"},
-        {"title": "Film review", "url": "https://bbc.com/2", "seendate": "20261230T040000Z"},
-        {"title": "Iran attack", "url": "javascript:1", "seendate": "20261230T040000Z"},
-        {"title": "Iran attack", "url": "https://bbc.com/3", "seendate": "yesterday"}, "junk",
-    ]  # fmt: skip
-    found = gdelt(web(lambda r: httpx.Response(200, json={"articles": rows})), CFG, AS_OF)
-    assert [i.url for i in found] == ["https://bbc.com/1?a=b"]
-    assert found[0].provenance.data_ts == datetime(2026, 12, 30, 3, tzinfo=UTC)
-    assert gdelt(web(lambda r: httpx.Response(200, json={})), CFG, AS_OF) == []
-
-
-def test_one_failed_search_fails_the_look_up():
-    calls = []
+def files(rows, missing=lambda name: False):
+    """GDELT's site: two files each quarter, the articles in the one of 09:01 IST."""
+    asked = []
 
     def answer(request):
-        calls.append(request.url.params["query"])
-        good = len(calls) < 3
-        return httpx.Response(200, text=json.dumps({}) if good else "Please limit requests")
+        name = request.url.path.rsplit("/", 1)[1].split(".")[0]
+        asked.append(name)
+        if int(name[10:12]) % 15 not in (1, 2) or missing(name):
+            return httpx.Response(404)
+        lines = rows if name == "20261230033100" else []
+        text = "\n".join(r if isinstance(r, str) else json.dumps(r) for r in lines)
+        return httpx.Response(200, content=gzip.compress(text.encode()))
 
-    with pytest.raises(WebError, match="Please limit"):
-        gdelt(web(answer), CFG, AS_OF)
+    return web(answer), asked
+
+
+NOW = datetime(2026, 12, 30, 4, 12, tzinfo=UTC)
+
+
+def test_gdelt_keeps_listed_sites_and_what_fits_a_topic():
+    def row(title="Israel strikes Iran", url="https://www.bbc.com/1", lang="en",
+            date="2026-12-30T03:20:00.000Z"):  # fmt: skip
+        return {"title": title, "url": url, "lang": lang, "date": date}
+
+    site, _ = files([
+        row(), row(url="https://bbc.com/2?a=b", date="2026-12-30T08:50:00.000Z"),
+        row(url="https://bbc.com/3", date="soon"), row(url="https://bbc.com.example.org/4"),
+        row(url="https://blog.example/5"), row(url="javascript:1"), row(lang="es"),
+        row("Film review"), row("Irandu Vaanam gets good screens"), row(title=None), [1],
+    ])  # fmt: skip
+    found = {i.url: i.provenance.data_ts for i in gdelt(site, CFG, NOW)}
+    listed = datetime(2026, 12, 30, 3, 31, tzinfo=UTC)
+    assert found == {
+        "https://www.bbc.com/1": datetime(2026, 12, 30, 3, 20, tzinfo=UTC),
+        "https://bbc.com/2?a=b": listed,  # a time after the file's own cannot be right
+        "https://bbc.com/3": listed,
+    }
+
+
+def test_gdelt_reads_since_the_last_look_up():
+    site, asked = files([])
+    assert gdelt(site, CFG, NOW, NOW - timedelta(hours=1)) == []
+    # 04:12 less an hour, the wait of 10 minutes and two quarters again; 04:15 has not begun.
+    assert (min(asked), max(asked)) == ("20261230021600", "20261230040300")
+    site, asked = files([])
+    gdelt(site, CFG, NOW, NOW - timedelta(days=9))
+    assert min(asked) == "20261229160100"
+
+
+def test_missing_or_broken_gdelt_files_fail_the_look_up():
+    one, _ = files([], lambda name: name.startswith("2026123003") and name[10:12] in ("01", "02"))
+    assert gdelt(one, CFG, NOW) == []
+    two, _ = files([], lambda name: name.startswith("2026123003"))
+    with pytest.raises(WebError, match="no files for 4 quarters"):
+        gdelt(two, CFG, NOW)
+    broken, _ = files(["{", "<html>"])
+    with pytest.raises(WebError, match="cannot be read"):
+        gdelt(broken, CFG, NOW)
+    for body in (b"no gzip", gzip.compress(b"x" * 100)[:-9]):
+        with pytest.raises(WebError):
+            gdelt(web(lambda r, body=body: httpx.Response(200, content=body)), CFG, NOW)
+    down = web(lambda r: httpx.Response(503))
+    with pytest.raises(WebError, match="503"):
+        gdelt(down, CFG, NOW)
 
 
 def test_federal_reserve_feed():
