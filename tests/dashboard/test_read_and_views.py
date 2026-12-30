@@ -11,6 +11,7 @@ from falcon.contracts import (
     Decision,
     Evidence,
     PortfolioRisk,
+    Probability,
     Provenance,
     ScenarioResult,
     Signal,
@@ -18,15 +19,15 @@ from falcon.contracts import (
 )
 from falcon.core.clock import IST
 from falcon.core.db import (
+    EntryRow,
     FillRow,
     PositionRow,
-    QuoteRow,
     SignalRow,
     create_all,
     make_engine,
     session_factory,
 )
-from falcon.dashboard import views
+from falcon.dashboard import outside, views
 from falcon.dashboard.read import Reader, made_up
 from falcon.pipeline.store import ScanStore, signal_id
 from falcon.risk import RiskStore
@@ -128,7 +129,11 @@ def test_paper_trades_are_counted_after_costs(db):
                     id=symbol, signal_id=signal_id(symbol, NOON), symbol=symbol,
                     instrument_key=f"NSE_FO|{symbol}", option_type="CE", expiry=date(2027, 1, 25),
                     lot_size=500, quantity_opened=1000, quantity_open=left, entry_price=10,
-                    stop_loss=7, opened_at=NOON, closed_at=None if left else NOON, state={},
+                    stop_loss=7, opened_at=NOON, closed_at=None if left else NOON,
+                    state={
+                        "plan": {"contract": {"trading_symbol": f"{symbol} 100 CE"}},
+                        "last_bid": 12, "last_bid_at": NOON.isoformat(), "targets_hit": 1,
+                    },
                 )
             )  # fmt: skip
         session.flush()
@@ -142,12 +147,6 @@ def test_paper_trades_are_counted_after_costs(db):
                     costs=50, reason="stop", at=NOON,
                 )
             )  # fmt: skip
-        session.add(
-            QuoteRow(
-                instrument_key="NSE_FO|AAA", ltp=12.5, bid=12, ask=13, source="upstox",
-                data_ts=NOON, received_ts=NOON, status="VALID",
-            )
-        )  # fmt: skip
     found = {p.symbol: p for p in Reader(db).positions()}
     assert found["AAA"].realised == 500 * 3 - 100
     assert found["AAA"].unrealised == 500 * 2  # at the bid, not the last trade
@@ -155,8 +154,54 @@ def test_paper_trades_are_counted_after_costs(db):
     result = views.performance(list(found.values()))
     assert (result["trades"], result["won"], result["total"]) == (1, 0, -3100)
     assert result["profit_factor"] == 0
-    assert list(views.open_trades(list(found.values()))["Stock"]) == ["AAA"]
-    assert list(views.journal(list(found.values()))["Stock"]) == ["BBB"]
+    assert list(views.open_trades(list(found.values()))["Option"]) == ["AAA 100 CE"]
+    assert list(views.journal(list(found.values()))["Option"]) == ["BBB 100 CE"]
+
+
+def test_a_buy_without_a_trade_keeps_its_reason(db):
+    for symbol, outcome in (("AAA", "REFUSED"), ("BBB", "OPENED")):
+        ScanStore(db).save(signal(symbol, Decision.BUY_CE))
+        with session_factory(db).begin() as session:
+            session.add(
+                EntryRow(
+                    signal_id=signal_id(symbol, NOON), at=NOON, outcome=outcome,
+                    reason="Risk: 5 of 5 positions are open.", payload={},
+                )
+            )  # fmt: skip
+    table = views.entries(Reader(db).entries())
+    assert list(table["Stock"]) == ["AAA"]
+    assert table["Why"][0].startswith("Risk")
+
+
+def test_an_untested_chance_is_never_a_number():
+    chance = Probability(
+        target1=0.5, target2=0.3, stop_loss=0.4, expected_pnl_per_lot=100,
+        expected_holding_days=2, calibrated=False, sample_size=0,
+    )  # fmt: skip
+    untested = signal("AAA").model_copy(update={"probability": chance})
+    assert outside.chances([untested]).empty
+    tested = chance.model_copy(update={"calibrated": True})
+    table = outside.chances([untested.model_copy(update={"probability": tested})])
+    assert table["Reaches target 1 %"][0] == 50
+
+
+def test_world_news_is_one_row_a_story_and_only_web_links_open():
+    def told(symbol, sentiment, url="javascript:alert(1)"):
+        story = {
+            "headline": "Oil jumps", "topic": "Crude oil shock", "sentiment": sentiment,
+            "impact": "HIGH", "duration": "INTRADAY", "reliability": "UNVERIFIED",
+            "published": NOON.isoformat(), "url": url,
+        }  # fmt: skip
+        found = Evidence.unknown(Component.EVENTS_NEWS, "news", symbol, NOON, "Too old.")
+        return signal(symbol, found=(found.model_copy(update={"metrics": {"news": [story]}}),))
+
+    signals = [told("AAA", "POSITIVE"), told("BBB", "NEGATIVE")]
+    table = outside.world_news(signals)
+    assert len(table) == 1
+    assert (table["Helps"][0], table["Hurts"][0], table["Link"][0]) == ("AAA", "BBB", None)
+    assert outside.company_news(signals).empty
+    assert outside.problem(signals, "news") == "Too old."
+    assert outside.problem(signals, "ai") == "Nothing was looked up yet."
 
 
 def test_the_risk_page_shows_the_last_check_and_the_emergency_stop(db):
@@ -207,7 +252,7 @@ def test_the_score_table_has_all_eleven_parts_and_hides_no_gap():
     assert table.loc["Smart money (SMC)", "Strength"] == 50
     assert table.loc["Futures and OI", "View"] == "UNKNOWN"
     assert table.loc["Futures and OI", "Why"] == "No futures candles."
-    assert table.loc["AI model", "View"] == "NOT BUILT YET"
+    assert table.loc["AI model", "View"] == "UNKNOWN"
 
 
 def test_every_view_accepts_a_stock_without_any_evidence():
@@ -215,6 +260,13 @@ def test_every_view_accepts_a_stock_without_any_evidence():
     for view in (views.smc, views.futures, views.sectors, views.freshness, views.gaps):
         assert view([bare]).empty
     assert views.zones(bare).empty
+    for view in (
+        outside.holdings, outside.results, outside.due, outside.upcoming, outside.announced,
+        outside.world_news, outside.company_news, outside.world_markets, outside.predictions,
+        outside.chances,
+    ):  # fmt: skip
+        assert view([bare]).empty
+    assert outside.flows([bare]) == {}
     assert views.chain(bare) is None and views.market([bare]) is None
     assert views.strikes({}).empty
 

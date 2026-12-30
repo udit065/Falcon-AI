@@ -23,7 +23,8 @@ from falcon.contracts import (
     TrapKind,
 )
 from falcon.core.clock import IST
-from falcon.dashboard.read import Position
+from falcon.dashboard.read import Entry, Position
+from falcon.learning.review import ExitQuality, Group
 
 BUYS = (Decision.BUY_CE, Decision.BUY_PE)
 UNKNOWN = "UNKNOWN"
@@ -40,17 +41,6 @@ LABELS = {
     Component.EVENTS_NEWS: "Results, events and news",
     Component.LIQUIDITY: "Ease of buying and selling",
     Component.AI_MODEL: "AI model",
-}
-
-# The document's dashboard sections that have no engine behind them yet.
-NOT_BUILT = {
-    "Institutional tracker": "What FIIs, DIIs and large holders disclosed buying or selling.",
-    "Results calendar": "Which companies report results soon, and past surprises.",
-    "Corporate announcements": "Dividends, bonus issues, splits, board meetings.",
-    "Global news": "World markets, crude, dollar and US futures.",
-    "Geopolitical intelligence": "World events that can move Indian stocks.",
-    "AI predictions": "Models trained on past data, shown only after they pass tests.",
-    "Trade probability": "Tested chances of reaching each target or the stop.",
 }
 
 
@@ -171,7 +161,7 @@ def points(signal: Signal) -> pd.DataFrame:
             view, strength = UNKNOWN, None
             why = "; ".join(w for e in found for w in e.warnings[:1]) or "No data."
         else:
-            view, strength, why = "NOT BUILT YET", None, "This part of Falcon is not built yet."
+            view, strength, why = UNKNOWN, None, "Nothing was stored for this part."
         rows.append(
             {
                 "Part": LABELS[component],
@@ -364,11 +354,11 @@ def gaps(signals: Sequence[Signal]) -> pd.DataFrame:
 def open_trades(positions: Sequence[Position]) -> pd.DataFrame:
     return pd.DataFrame(
         {
-            "Stock": p.symbol, "Side": p.option_type, "Expiry": p.expiry,
-            "Bought": when(p.opened_at), "Quantity": p.quantity_open, "Entry": p.entry_price,
-            "Stop": p.stop_loss, "Price now": p.last_price,
-            "Price from": when(p.last_price_at) if p.last_price_at else UNKNOWN,
-            "Profit or loss": p.unrealised, "Already booked": p.realised,
+            "Option": p.contract, "Expiry": p.expiry, "Bought": when(p.opened_at),
+            "Quantity": p.quantity_open, "Entry": p.entry_price, "Stop": p.stop_loss,
+            "Price now": p.last_price, "Profit or loss": p.unrealised,
+            "Already booked": p.realised, "Targets reached": p.targets_hit,
+            "Price from": when(p.last_price_at),
         }
         for p in positions if p.quantity_open
     )  # fmt: skip
@@ -377,12 +367,24 @@ def open_trades(positions: Sequence[Position]) -> pd.DataFrame:
 def journal(positions: Sequence[Position]) -> pd.DataFrame:
     return pd.DataFrame(
         {
-            "Stock": p.symbol, "Side": p.option_type, "Bought": when(p.opened_at),
+            "Option": p.contract, "Bought": when(p.opened_at),
             "Closed": when(p.closed_at) if p.closed_at else UNKNOWN, "Entry": p.entry_price,
             "Quantity": p.quantity_opened, "Profit or loss": p.realised,
             "Why closed": p.exit_reason,
         }
         for p in positions if not p.quantity_open
+    )  # fmt: skip
+
+
+def entries(found: Sequence[Entry]) -> pd.DataFrame:
+    """The BUY signals that did not become a trade. The others are among the positions."""
+    words = {"WAITING": "Waiting", "MISSED": "Missed", "REFUSED": "Not allowed"}
+    return pd.DataFrame(
+        {
+            "Stock": e.symbol, "Signal": e.decision, "Time": when(e.signalled_at),
+            "What happened": words[e.outcome], "Why": e.reason,
+        }
+        for e in found if e.outcome in words
     )  # fmt: skip
 
 
@@ -397,6 +399,34 @@ def performance(positions: Sequence[Position]) -> dict[str, float | int | None]:
         "average_loss": sum(lost) / len(lost) if lost else None,
         "profit_factor": sum(won) / -sum(lost) if lost else None,
     }  # fmt: skip
+
+
+def readable_label(text: str) -> str:
+    """A group of the learning report. Its parts of the score have the engines' names."""
+    head, mark, name = text.rpartition(": ")
+    return head + mark + _NAMES.get(name, name)
+
+
+def learned(groups: Sequence[Group], enough: bool) -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "Group": readable_label(g.name), "Trades": g.trades, "Won %": g.win_rate * 100,
+            "False signals %": g.false_rate * 100, "Average R": g.average_r,
+            "Against the others": str(g.verdict).capitalize() if enough else UNKNOWN,
+        }
+        for g in groups
+    )  # fmt: skip
+
+
+def endings(exits: Sequence[ExitQuality]) -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "Why it ended": x.reason.capitalize(), "Trades": x.trades, "Average R": x.average_r,
+            "Best R while held": x.peak_r,
+            "Sold too early": "Yes" if x.too_early else "Not clear" if x.held_on_r else UNKNOWN,
+        }
+        for x in exits
+    )  # fmt: skip
 
 
 def scenarios(risk: PortfolioRisk) -> pd.DataFrame:

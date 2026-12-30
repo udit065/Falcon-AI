@@ -8,21 +8,28 @@ from __future__ import annotations
 
 import os
 import zlib
-from datetime import timedelta
+from collections.abc import Sequence
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
+from sqlalchemy import Engine
+
+from falcon.ai.engine import AiEngine
 from falcon.contracts import Timeframe
 from falcon.core.clock import IST, bar_close
 from falcon.core.db import CandleRow, UniverseMember, create_all, make_engine, session_factory
 from falcon.core.registry import engines
+from falcon.dashboard import demo_outside as outside
 from falcon.dashboard.read import SYNTHETIC
+from falcon.data.sessions import at
 from falcon.decision import DecisionEngine
 from falcon.pipeline.config import load
 from falcon.pipeline.demo import DemoMarket
+from falcon.pipeline.desk import Desk, _made_up, _store_lists
 from falcon.pipeline.scan import Scanner, scan_time
 from falcon.pipeline.store import ScanStore
 from falcon.strikes import SELECTOR
-from falcon.testing import FakeMarket
+from falcon.testing import FakeMarket, WithExternal
 from falcon.traps import DETECTOR
 
 INDEX = "NSE_INDEX|"
@@ -41,6 +48,7 @@ class Market(DemoMarket):
     def __init__(self, markets) -> None:
         super().__init__(markets)
         self._indices: dict[str, FakeMarket] = {}
+        self._chains: dict = {}
 
     @classmethod
     def sample(cls) -> Market:
@@ -68,6 +76,13 @@ class Market(DemoMarket):
         index = self._indices[instrument_key]
         return index.candles(index.stock.instrument_key, timeframe, as_of, limit)
 
+    def chain(self, symbol, expiry, as_of):
+        """Remembered, because every check asks for the same closes of the past weeks."""
+        key = (symbol, expiry, as_of)
+        if key not in self._chains:
+            self._chains[key] = super().chain(symbol, expiry, as_of)
+        return self._chains[key]
+
 
 def demo_engines():
     """The real engines, with the made-up stocks put into three sectors."""
@@ -86,7 +101,24 @@ def demo_engines():
             }
         )
     )
+    found["ai"] = AiEngine(store=outside.Models)
     return found
+
+
+def trade(engine: Engine, market, scanner: Scanner, days: Sequence[date], until: datetime) -> None:
+    """Paper trades under the real rules. Only the BUY signals that start them are made up,
+    because the decision engine finds almost no BUY in made-up prices."""
+    _store_lists(engine, market, days[0])
+    desk = Desk(engine, market, market, say=lambda text: None)
+    desk.scanner = scanner  # with the made-up AI models and sectors
+    for day in days:
+        moment = at(day, time(9, 20))
+        while moment <= min(until, at(day, time(15, 30))):
+            if day == days[0] and moment.time() == time(10, 20):
+                for signal in _made_up(market, moment):
+                    ScanStore(engine).save(signal)
+            desk.check(moment)
+            moment += timedelta(minutes=60)
 
 
 def build(path: Path, market: DemoMarket | None = None) -> None:
@@ -124,10 +156,21 @@ def build(path: Path, market: DemoMarket | None = None) -> None:
                     )
                     for bar in market.candles(key, Timeframe.M5, close, 375)
                 )  # fmt: skip
+        known = WithExternal(market, *outside.outside(stocks, close))
         scanner = Scanner(
-            market, market, demo_engines(), DecisionEngine(SELECTOR, DETECTOR), ScanStore(engine),
-            load(),
+            known, known, demo_engines(),
+            DecisionEngine(SELECTOR, DETECTOR, probability=outside.chance),
+            ScanStore(engine), load(),
         )  # fmt: skip
+        outside.save_models(engine, close)
+        before = [d for n in range(1, 8) if (d := day - timedelta(days=n)).weekday() < 5]
+        sides = {
+            name: "PE" if trend < 0 else "CE"
+            for name, trend, *_ in STOCKS
+            if name in market.markets
+        }
+        outside.past_trades(engine, sides, before[0] - timedelta(days=1))
+        trade(engine, known, scanner, (before[0], day), close - timedelta(minutes=70))
         for minutes in (60, 30):
             scanner.run(close - timedelta(minutes=minutes), stocks)
         # One file, without the side files of SQLite's write-ahead log.

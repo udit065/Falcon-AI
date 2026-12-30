@@ -75,7 +75,7 @@ def main(arguments: list[str] | None = None) -> int:
     if options.demo or not has_scan():
         from falcon.dashboard import demo  # The whole scanner; not needed otherwise.
 
-        print("Preparing the demonstration with made-up stocks. This takes a few seconds.")
+        print("Preparing the demonstration with made-up stocks. This takes about half a minute.")
         environment[DATABASE] = demo.database()
     port = free_port()
     print(f"Falcon AI is open at http://localhost:{port}. Close this window to stop it.")
