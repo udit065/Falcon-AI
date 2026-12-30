@@ -1,0 +1,34 @@
+# Module 10, institutional activity. The requirement document names the inputs but gives no
+# numbers: everything marked provisional is a starting value not tested on real data.
+
+# The score runs from -1 (institutions sell) to +1 (they buy). A missing part adds 0, so it
+# lowers the strength. Inferred activity has no weight here on purpose: it is only shown.
+weights:                          # provisional
+  fii_cash: 0.30                  # whole market
+  dii_cash: 0.15                  # whole market
+  fii_futures: 0.15               # whole market, stock futures
+  ownership: 0.25                 # this stock, quarterly shareholding
+  deals: 0.15                     # this stock, bulk and block deals by institutions
+neutral_below: 0.1                # provisional
+
+flow_sessions: 10                 # provisional: sessions of FII and DII trading added up
+min_flow_sessions: 6              # provisional
+flow_scale_pct: 5                 # provisional: net buying as % of all their trading; large
+position_sessions: 5              # provisional: period for the change in futures positions
+position_scale_points: 3          # provisional: change in the share of long contracts; large
+max_missed_weekdays: 2            # provisional: older flows are STALE; 2 allows for a holiday
+
+ownership_scale_points: 1.5       # provisional: change in a quarter; large
+max_ownership_change_points: 10   # provisional: more is probably a merger or an error
+max_ownership_age_days: 130       # provisional: a quarter, 21 days to report, and a margin
+ownership_total_tolerance: 2      # provisional: the holders must add up to 100 within this
+shareholding_refresh_days: 7      # provisional: how often each stock is asked for again
+
+deal_days: 30                     # provisional: calendar days of deals looked at
+max_deal_age_days: 7              # provisional: imported deals must reach at least this far
+repeated_days: 3                  # provisional: days of net buying that count as repeated
+deal_scale: 0.25                  # provisional: net deals against a usual day's trading; large
+turnover_sessions: 20             # provisional: for a usual day's trading
+
+money_flow_sessions: 20           # the usual period of Chaikin money flow
+money_flow_limit: 0.1             # provisional
