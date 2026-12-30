@@ -6,7 +6,7 @@ import pytest
 from falcon.ai.config import ValidationConfig
 from falcon.ai.store import ModelStore
 from falcon.backtest.config import BacktestConfig
-from falcon.backtest.trades import Why
+from falcon.backtest.trades import NO_MORE_PRICES
 from falcon.contracts import (
     INITIAL_WEIGHTS,
     Bias,
@@ -49,18 +49,26 @@ def first(setups):
     return setup, side, candidate, candidate.outcomes["standard"]
 
 
+def closed_by(outcome, why):
+    exit = outcome.exits[-1].model_copy(update={"reason": why})
+    return outcome.model_copy(update={"exits": (exit,)})
+
+
 def test_each_trade_has_one_ending(setups):
     outcome = first(setups)[3]
 
     def end(why, one, two):
         return ending(
-            outcome.model_copy(update=dict(why=why, reached_target1=one, reached_target2=two))
+            closed_by(outcome, why).model_copy(
+                update={"reached_target1": one, "reached_target2": two}
+            )
         )
 
     assert [
-        end(Why.TARGET, True, True), end(Why.STOP, True, False), end(Why.TIME, True, False),
-        end(Why.STOP, False, False), end(Why.EXPIRY, False, False),
-    ] == [0, 1, 2, 3, 4]  # fmt: skip
+        end("TARGET 2", True, True), end("TRAILING STOP", True, False), end("TIME", True, False),
+        end("STOP", False, False), end("EXPIRY NEAR", False, False),
+        end("BREAKEVEN STOP", False, False),
+    ] == [0, 1, 1, 2, 3, 3]  # fmt: skip
 
 
 def test_only_trades_that_would_be_shown_are_learnt_from(setups):
@@ -78,7 +86,7 @@ def test_only_trades_that_would_be_shown_are_learnt_from(setups):
         )
 
     later = setup.model_copy(update={"as_of": setup.as_of + timedelta(hours=2)})
-    ended = outcome.model_copy(update={"why": Why.DATA_END})
+    ended = closed_by(outcome, NO_MORE_PRICES)
     assert count(setup) == 1 and count(setup, later) == 1  # the same trade, seen twice
     assert count(weak) == count(with_(traps=("vwap_trap",))) == 0
     assert count(with_(outcomes={})) == count(with_(outcomes={"standard": ended})) == 0
@@ -88,7 +96,9 @@ def test_results_are_after_costs(setups):
     data = build(setups[:1], CFG, DECISION)
     _, _, _, o = first(setups)
     assert data.values["r"][0] < data.values["move_r"][0]
-    assert data.values["move_r"][0] == pytest.approx((o.exit - o.entry) / (o.entry - o.stop))
+    assert data.values["move_r"][0] == pytest.approx(
+        (o.exits[0].price - o.entry) / (o.entry - o.stop)
+    )
     assert data.end[0] == o.exit_at.date().toordinal()
 
 
@@ -184,6 +194,8 @@ def test_a_changed_plan_makes_the_model_unusable(live):
     tighter = CFG.model_copy(update={"slippage_pct": 1.0})
     changed = version(tighter, DECISION)
     assert changed != number
+    other_exits = CFG.management.model_copy(update={"trail_r": 2.0})
+    assert version(CFG.model_copy(update={"management": other_exits}), DECISION) != number
     assert version(CFG, DECISION.model_copy(update={"min_buy_score": 60.0})) == number
     engine = ProbabilityEngine(lambda: store, changed)
     assert engine(STOCK, plan(as_of), evidence(as_of, 0.7), as_of) is None

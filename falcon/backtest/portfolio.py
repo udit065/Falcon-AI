@@ -1,6 +1,6 @@
 """Turns setups into one paper portfolio: thresholds, position limits, lot sizes and charges.
 
-Decisions use only what was known then. A position's result counts from its exit time on,
+Decisions use only what was known then. A position's result counts from the time of each sale on,
 and the size of a new trade comes from the capital realised before it. The limits are those of
 config/risk.yaml.
 """
@@ -15,8 +15,9 @@ from datetime import date, datetime
 from falcon.backtest.collect import Setup
 from falcon.backtest.config import BacktestConfig
 from falcon.backtest.costs import order_cost
+from falcon.backtest.size import lots_allowed
 from falcon.backtest.strategies import Strategy, View, judge
-from falcon.backtest.trades import Outcome, Why
+from falcon.backtest.trades import Outcome
 from falcon.contracts import OptionType
 from falcon.core.clock import IST
 
@@ -31,32 +32,98 @@ class Choice:
 
 
 @dataclass(frozen=True)
+class Sale:
+    at: datetime
+    quantity: int
+    price: float  # after slippage
+    cost: float
+    reason: str
+
+    @property
+    def day(self) -> date:
+        return self.at.astimezone(IST).date()
+
+
+@dataclass(frozen=True)
+class Closed:
+    """A purchase and its sales after slippage and charges. Every sale is an order of its own."""
+
+    quantity: int
+    buy: float
+    buy_cost: float
+    sales: tuple[Sale, ...]
+
+    @property
+    def costs(self) -> float:
+        return self.buy_cost + sum(s.cost for s in self.sales)
+
+    @property
+    def net(self) -> float:
+        return sum(self.gain(s) for s in self.sales)
+
+    def gain(self, sale: Sale) -> float:
+        """What one sale earned, with its share of the charges for buying."""
+        share = sale.quantity / self.quantity
+        return (sale.price - self.buy) * sale.quantity - sale.cost - self.buy_cost * share
+
+
+def close_out(
+    cfg: BacktestConfig, outcome: Outcome, lots: int, lot_size: int, slippage_multiple: float = 1
+) -> Closed:
+    """The result of holding this many lots. Slippage worsens every fill except a target, which
+    is a limit order. The exits stay those found with the normal slippage."""
+    slip = cfg.slippage_pct * slippage_multiple / 100
+    quantity, buy = lots * lot_size, outcome.entry * (1 + slip)
+    sales = []
+    for part, exit in outcome.sold(lots):
+        price = exit.price * (1 - slip) if exit.slips else exit.price
+        shares, day = part * lot_size, exit.at.astimezone(IST).date()
+        # An option that expires worthless is not sold, so it costs nothing.
+        cost = order_cost(cfg, day, price * shares, sell=True) if price else 0.0
+        sales.append(Sale(exit.at, shares, price, cost, exit.reason))
+    entered = outcome.entry_at.astimezone(IST).date()
+    return Closed(
+        quantity, buy, order_cost(cfg, entered, buy * quantity, sell=False), tuple(sales)
+    )
+
+
+@dataclass(frozen=True)
 class Trade:
     symbol: str
     side: OptionType
     as_of: datetime
     regime: tuple[str, ...]
     outcome: Outcome
-    quantity: int
-    buy: float  # after slippage
-    sell: float
-    costs: float
+    closed: Closed
     score: float
     assumed_universe: bool
 
     @property
-    def net(self) -> float:
-        return (self.sell - self.buy) * self.quantity - self.costs
+    def quantity(self) -> int:
+        return self.closed.quantity
 
     @property
-    def risk(self) -> float:
-        """Rupees at risk between the entry and the stop, as planned."""
-        return (self.outcome.entry - self.outcome.stop) * self.quantity
+    def buy(self) -> float:
+        return self.closed.buy
+
+    @property
+    def costs(self) -> float:
+        return self.closed.costs
+
+    @property
+    def net(self) -> float:
+        return self.closed.net
+
+    @property
+    def why(self) -> str:
+        """What closed the last part."""
+        return self.closed.sales[-1].reason
 
     @property
     def r(self) -> float:
-        """Net result in units of planned risk. Position size hardly matters to it."""
-        return self.net / self.risk
+        """Net result in units of the risk between the price paid and the first stop, as in
+        the paper trading journal. Position size hardly matters to it."""
+        return self.net / ((self.buy - self.outcome.stop) * self.quantity)
 
     @property
     def day(self) -> date:
@@ -64,27 +131,17 @@ class Trade:
 
 
 @dataclass
+class _Open:
+    trade: Trade
+    left: int
+    to_come: list[Sale]
+
+
+@dataclass
 class Run:
     strategy: Strategy
     trades: list[Trade] = field(default_factory=list)
     skipped: Counter[str] = field(default_factory=Counter)
-
-
-def bought_sold(outcome: Outcome, slippage_pct: float) -> tuple[float, float]:
-    """Slippage worsens every fill except a target, which is a limit order."""
-    slip = slippage_pct / 100
-    sell = outcome.exit if outcome.why is Why.TARGET else outcome.exit * (1 - slip)
-    return outcome.entry * (1 + slip), sell
-
-
-def round_trip_cost(
-    cfg: BacktestConfig, outcome: Outcome, buy: float, sell: float, quantity: int
-) -> float:
-    entered = outcome.entry_at.astimezone(IST).date()
-    left = outcome.exit_at.astimezone(IST).date()
-    return order_cost(cfg, entered, buy * quantity, sell=False) + order_cost(
-        cfg, left, sell * quantity, sell=True
-    )
 
 
 def wanted(setup: Setup, strategy: Strategy, choice: Choice, cfg: BacktestConfig) -> View | None:
@@ -103,25 +160,28 @@ def run(
     slippage_multiple: float = 1,
 ) -> Run:
     limits, result = cfg.portfolio, Run(strategy)
-    slippage = cfg.slippage_pct * slippage_multiple
     cash = limits.capital
-    held: list[Trade] = []
+    held: list[_Open] = []
     realised: defaultdict[date, float] = defaultdict(float)
 
     good = [(s, v) for s in setups if (v := wanted(s, strategy, choice, cfg)) is not None]
     good.sort(key=lambda x: (x[0].as_of, -x[1].score, -x[1].lead, x[0].symbol))
     for setup, view in good:
-        for trade in [t for t in held if t.outcome.exit_at <= setup.as_of]:
-            held.remove(trade)
-            cash += trade.buy * trade.quantity + trade.net
-            realised[trade.outcome.exit_at.astimezone(IST).date()] += trade.net
-        deployed = sum(t.buy * t.quantity for t in held)
+        for position in held:
+            closed = position.trade.closed
+            while position.to_come and position.to_come[0].at <= setup.as_of:
+                sale = position.to_come.pop(0)
+                position.left -= sale.quantity
+                cash += closed.buy * sale.quantity + closed.gain(sale)
+                realised[sale.day] += closed.gain(sale)
+        held = [p for p in held if p.left]
+        deployed = sum(p.trade.buy * p.left for p in held)
         # As in the live risk engine, profits do not raise the limits and losses lower them.
         base = min(limits.capital, cash + deployed)
         today = setup.as_of.astimezone(IST).date()
         candidate = setup.candidates.get(view.side)  # type: ignore[arg-type]
 
-        if any(t.symbol == setup.symbol for t in held):
+        if any(p.trade.symbol == setup.symbol for p in held):
             result.skipped["already holds this stock"] += 1
         elif len(held) >= limits.max_open_positions:
             result.skipped["maximum open positions"] += 1
@@ -136,27 +196,21 @@ def run(
         else:
             assert candidate.contract is not None
             outcome, lot = candidate.outcomes[choice.exit], candidate.contract.lot_size
-            buy, sell = bought_sold(outcome, slippage)
-            risk = (buy - outcome.stop) * lot
-            lots = min(
-                int(base * limits.risk_per_trade_pct / 100 // risk),
-                max(1, int(candidate.volume_lots * cfg.max_volume_share_pct / 100)),
-                int(base * limits.max_stock_premium_pct / 100 // (buy * lot)),
-                int((base * limits.max_premium_deployed_pct / 100 - deployed) // (buy * lot)),
-                int(cash // (buy * lot)),
+            buy = outcome.entry * (1 + cfg.slippage_pct * slippage_multiple / 100)
+            lots = lots_allowed(
+                cfg, buy, outcome.stop, lot, candidate.volume_lots, base, deployed, cash
             )
             if lots < 1:
                 result.skipped["one lot is too large"] += 1
                 continue
-            quantity = lots * lot
             trade = Trade(
                 symbol=setup.symbol, side=view.side, as_of=setup.as_of,  # type: ignore[arg-type]
-                regime=setup.regime, outcome=outcome, quantity=quantity, buy=buy, sell=sell,
-                costs=round_trip_cost(cfg, outcome, buy, sell, quantity), score=view.score,
+                regime=setup.regime, outcome=outcome,
+                closed=close_out(cfg, outcome, lots, lot, slippage_multiple), score=view.score,
                 assumed_universe=setup.assumed_universe,
             )  # fmt: skip
-            cash -= buy * quantity
-            held.append(trade)
+            cash -= trade.buy * trade.quantity
+            held.append(_Open(trade, trade.quantity, list(trade.closed.sales)))
             result.trades.append(trade)
     return result
 
@@ -169,11 +223,12 @@ def daily_equity(trades: Sequence[Trade], days: Sequence[date], capital: float) 
         for t in trades:
             if t.outcome.entry_at.astimezone(IST).date() > day:
                 continue
-            if t.outcome.exit_at.astimezone(IST).date() <= day:
-                value += t.net
-            else:
+            sold = [x for x in t.closed.sales if x.day <= day]
+            value += sum(t.closed.gain(x) for x in sold)
+            left = t.quantity - sum(x.quantity for x in sold)
+            if left:
                 known = [d for d in t.outcome.marks if d <= day]
                 mark = t.outcome.marks[max(known)] if known else t.buy
-                value += (mark - t.buy) * t.quantity
+                value += (mark - t.buy) * left
         out.append(value)
     return out
