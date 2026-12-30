@@ -31,6 +31,7 @@ from falcon.dashboard import outside, views
 from falcon.dashboard.read import Reader, made_up
 from falcon.pipeline.store import ScanStore, signal_id
 from falcon.risk import RiskStore
+from falcon.risk.config import load as load_risk
 
 NOON = datetime(2026, 12, 28, 12, 0, tzinfo=IST)
 
@@ -218,11 +219,24 @@ def test_the_risk_page_shows_the_last_check_and_the_emergency_stop(db):
         )  # fmt: skip
     risk = Reader(db).risk()
     assert risk.equity == 4_950_000
-    assert views.scenarios(risk)["What happens"][0] == "Gap against 5"
+    assert views.scenarios(risk)["What happens"][0] == "Every stock moves 5% against its trade"
     store.halt("Checking a price", NOON)
     assert Reader(db).stopped() == "Checking a price"
     store.resume("Fine again", NOON)
     assert Reader(db).stopped() is None
+
+
+def test_every_configured_scenario_has_plain_words():
+    for name in load_risk().scenarios:
+        assert views.scenario(name) != name.replace("_", " ").capitalize()
+    assert views.scenario("gap_against_5_iv_crush_weekend") == (
+        "Every stock moves 5% against its trade, option volatility (IV) drops sharply and "
+        "a weekend passes"
+    )
+    assert views.scenario("iv_spike_30_market_down_5") == (
+        "Option volatility (IV) jumps 30% and the market falls 5%"
+    )
+    assert views.scenario("new_name_7") == "New name 7"
 
 
 def test_made_up_prices_are_recognised():

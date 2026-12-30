@@ -429,10 +429,39 @@ def endings(exits: Sequence[ExitQuality]) -> pd.DataFrame:
     )  # fmt: skip
 
 
+# The names in config/risk.yaml are made of these parts.
+_SCENARIOS = (
+    (r"market_down_(\d+)", r"the market falls \1%"),
+    (r"market_up_(\d+)", r"the market rises \1%"),
+    (r"gap_against_(\d+)", r"every stock moves \1% against its trade"),
+    (r"iv_crush(?:_(\d+))?", r"option volatility (IV) drops \1%"),
+    (r"iv_spike_(\d+)", r"option volatility (IV) jumps \1%"),
+    (r"three_flat_days", "prices stand still for three days"),
+    (r"weekend", "a weekend passes"),
+)
+
+
+def scenario(name: str) -> str:
+    """In words, or the name itself when a part of it is new."""
+    found = []
+    rest = name
+    for pattern, words in _SCENARIOS:
+        hit = re.search(pattern, rest)
+        if hit:
+            text = hit.expand(words).replace(" %", " sharply")
+            found.append((name.index(hit[0]), text))
+            rest = rest.replace(hit[0], "", 1)
+    if rest.strip("_"):
+        return name.replace("_", " ").capitalize()
+    parts = [text for _, text in sorted(found)]
+    said = ", ".join(parts[:-1]) + " and " + parts[-1] if len(parts) > 1 else parts[0]
+    return said[0].upper() + said[1:]
+
+
 def scenarios(risk: PortfolioRisk) -> pd.DataFrame:
     return pd.DataFrame(
         {
-            "What happens": s.name.replace("_", " ").capitalize(),
+            "What happens": scenario(s.name),
             "Effect on the account": s.pnl,
             "Counted as fully lost": ", ".join(s.assumed_total_loss),
         }
