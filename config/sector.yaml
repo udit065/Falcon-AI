@@ -28,10 +28,11 @@ neutral_below: 0.2              # provisional
 # Which sector a stock belongs to, and the NSE index that measures it. A sector without an index
 # in the Upstox file (29 December 2026) is measured by the average move of its own F&O stocks.
 #
-# Checked on 29 December 2026 against NSE's industry list and index constituents (niftyindices.com).
+# Checked on 30 December 2026 against NSE's industry list and index constituents (niftyindices.com).
 # Where a stock is in several indices, or in none, the choice is ours by main business. Two do
 # not match their NSE industry: COALINDIA (fuels) is with power, PAGEIND (textiles) with consumer
 # durables. The hospitals' index is mostly made of drug makers.
+# A stock that leaves F&O stays listed, because earlier dates still need it.
 # This is today's grouping, also when an earlier date is examined.
 sectors:
   private_banks:
@@ -48,8 +49,8 @@ sectors:
              POLICYBZR, RECLTD, SBICARD, SBILIFE, SHRIRAMFIN]
   capital_markets:
     index: "NSE_INDEX|Nifty Capital Mkt"
-    stocks: [360ONE, ANANDRATHI, ANGELONE, BSE, CAMS, CDSL, HDFCAMC, KFINTECH, MCX, MOTILALOFS,
-             NAM-INDIA]
+    stocks: [360ONE, ANANDRATHI, ANGELONE, BSE, CAMS, CDSL, GROWW, HDFCAMC, KFINTECH, MCX,
+             MOTILALOFS, NAM-INDIA]
   it:
     index: "NSE_INDEX|Nifty IT"
     stocks: [COFORGE, HCLTECH, INFY, KPITTECH, LTM, MPHASIS, OFSS, PERSISTENT, SAGILITY,
@@ -62,18 +63,18 @@ sectors:
   pharma:
     index: "NSE_INDEX|Nifty Pharma"
     stocks: [ACUTAAS, ALKEM, AUROPHARMA, BIOCON, CIPLA, DIVISLAB, DRREDDY, GLENMARK, LAURUSLABS,
-             LUPIN, MANKIND, SUNPHARMA, TORNTPHARM, ZYDUSLIFE]
+             LUPIN, MANKIND, SUNPHARMA, TORNTPHARM, WOCKPHARMA, ZYDUSLIFE]
   hospitals:
     index: "NSE_INDEX|NIFTY HEALTHCARE"
     stocks: [APOLLOHOSP, FORTIS, MAXHEALTH]
   fmcg:
     index: "NSE_INDEX|Nifty FMCG"
-    stocks: [BRITANNIA, COLPAL, DABUR, GODFRYPHLP, GODREJCP, HINDUNILVR, ITC, MARICO, NESTLEIND,
-             PATANJALI, RADICO, TATACONSUM, UNITDSPR, VBL]
+    stocks: [BRITANNIA, COLPAL, CUPID, DABUR, GODFRYPHLP, GODREJCP, HINDUNILVR, ITC, MARICO,
+             NESTLEIND, PATANJALI, RADICO, TATACONSUM, UNITDSPR, VBL]
   metals:
     index: "NSE_INDEX|Nifty Metal"
-    stocks: [ADANIENT, APLAPOLLO, HINDALCO, HINDZINC, JINDALSTEL, JSWSTEEL, NATIONALUM, NMDC,
-             SAIL, TATASTEEL, VEDL]
+    stocks: [ADANIENT, APLAPOLLO, HINDALCO, HINDZINC, JINDALSTEL, JSWSTEEL, LLOYDSME, NATIONALUM,
+             NMDC, SAIL, TATASTEEL, VEDL]
   oil_gas:
     index: "NSE_INDEX|NIFTY OIL AND GAS"
     stocks: [BPCL, GAIL, HINDPETRO, IOC, OIL, ONGC, PETRONET, RELIANCE]
@@ -100,10 +101,10 @@ sectors:
     stocks: [ADANIENSOL, ADANIGREEN, ADANIPOWER, COALINDIA, JSWENERGY, NHPC, NTPC, POWERGRID,
              TATAPOWER]
   capital_goods:
-    stocks: [ABB, APARINDS, ASTRAL, BHEL, CGPOWER, CUMMINSIND, ENRIN, GVT&D, INOXWIND, KAYNES,
-             KEI, LT, NBCC, POLYCAB, POWERINDIA, PREMIERENE, RVNL, SIEMENS, SUPREMEIND, SUZLON,
-             SYRMA, WAAREEENER]
+    stocks: [ABB, APARINDS, ASTRAL, BHEL, CGPOWER, CUMMINSIND, ENRIN, GVT&D, HBLENGINE, INOXWIND,
+             KAYNES, KEI, LT, NBCC, POLYCAB, POWERINDIA, PREMIERENE, RVNL, SIEMENS, SUPREMEIND,
+             SUZLON, SYRMA, TDPOWERSYS, WAAREEENER]
   consumer_services:
-    stocks: [DMART, ETERNAL, INDHOTEL, JUBLFOOD, NAUKRI, NYKAA, SWIGGY, TRENT, VMM]
+    stocks: [DMART, ETERNAL, INDHOTEL, JUBLFOOD, LENSKART, NAUKRI, NYKAA, SWIGGY, TRENT, VMM]
   telecom:
     stocks: [BHARTIARTL, IDEA, INDUSTOWER]

@@ -50,7 +50,7 @@ def test_trending_market(drift, bias):
     assert e.component is Component.REGIME and e.bias is bias and e.strength > 0.6
     assert e.metrics["labels"][0] == bias.value and e.invalidation
     assert e.metrics["volatility"] == "NORMAL" and e.metrics["event_driven"] is False
-    assert e.metrics["breadth"]["counted"] == 218
+    assert e.metrics["breadth"]["counted"] == len(SYMBOLS)
     json.dumps(e.metrics)
 
 
