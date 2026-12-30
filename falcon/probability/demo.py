@@ -11,23 +11,22 @@ from typing import Literal
 import numpy as np
 
 from falcon.backtest.collect import Candidate, Setup
-from falcon.backtest.trades import Outcome, Why
+from falcon.backtest.trades import Exit, Outcome
 from falcon.contracts import INITIAL_WEIGHTS, Component, Contract, OptionType
 from falcon.core.clock import IST
 
 ENDINGS = (  # why it ended, exit as a multiple of the entry, target 1 reached, target 2 reached
-    (Why.TARGET, 1.6, True, True),
-    (Why.STOP, 0.7, True, False),
-    (Why.TIME, 1.2, True, False),
-    (Why.STOP, 0.7, False, False),
-    (Why.TIME, 0.95, False, False),
+    ("TARGET 2", 1.6, True, True),
+    ("TRAILING STOP", 1.15, True, False),
+    ("STOP", 0.7, False, False),
+    ("TIME", 0.95, False, False),
 )
 
 
 def true_chances(share: float, edge: float) -> np.ndarray:
     """`share` is the part of the points that the trade has; 0.6 is an average trade."""
     tilt = edge * (share - 0.6)
-    weights = np.array([0.25 + tilt, 0.05, 0.15, 0.40 - tilt, 0.15]).clip(0.01)
+    weights = np.array([0.25 + tilt, 0.20, 0.40 - tilt, 0.15]).clip(0.01)
     return weights / weights.sum()
 
 
@@ -47,7 +46,7 @@ def demo_setups(
             side = OptionType.CE if rng.random() < 0.5 else OptionType.PE
             share = float(rng.uniform(0.35, 0.85))
             chances = true_chances(share - drift * number / days, edge)
-            why, multiple, one, two = ENDINGS[rng.choice(5, p=chances)]
+            why, multiple, one, two = ENDINGS[rng.choice(4, p=chances)]
             entry, symbol = float(rng.uniform(20, 80)), f"DEMO{i}"
             contract = Contract(
                 instrument_key=f"NSE_FO|{symbol}", symbol=symbol, kind=side.value,
@@ -56,9 +55,14 @@ def demo_setups(
             )  # fmt: skip
             outcome = Outcome(
                 entry_at=as_of + timedelta(minutes=5), entry=entry, stop=entry * 0.7,
-                target=entry * 1.6, exit_at=as_of + timedelta(days=int(rng.integers(0, 4))) +
-                timedelta(minutes=10), exit=entry * multiple, why=why, reached_target1=one,
-                reached_target2=two, marks={day: entry}, prices=prices,
+                lots=1, booked=(0.33, 0.67, 1.0),
+                exits=(
+                    Exit(
+                        at=as_of + timedelta(days=int(rng.integers(0, 4)), minutes=10),
+                        price=entry * multiple, reason=why, slips=why != "TARGET 2",
+                    ),
+                ),
+                reached_target1=one, reached_target2=two, marks={day: entry}, prices=prices,
             )  # fmt: skip
             points = {c: (INITIAL_WEIGHTS[c] * share, 0.0) for c in used}
             if side is OptionType.PE:

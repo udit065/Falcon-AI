@@ -78,7 +78,7 @@ python -m falcon.backtest options --from 2026-11-15 TCS # price history of optio
 python -m falcon.backtest run --from 2026-12-29         # every stored stock, since that day
 ```
 
-It runs the same engines and trade plans on past days, buys at the ask, sells at the bid, and takes off all charges. Then it checks on days that nothing was chosen with whether a strategy, and each module, really earns more. The report is in `var/backtests`. It says SUPPORTED only when nothing speaks against a strategy.
+It runs the same engines and trade plans on past days, buys at the ask, sells at the bid, and takes off all charges. Trades are closed by the paper trading rules, except the exits for evidence that turned against the trade. Then it checks on days that nothing was chosen with whether a strategy, and each module, really earns more. The report is in `var/backtests`. It says SUPPORTED only when nothing speaks against a strategy.
 
 Days before the first stored stock list are left out. `--assume-universe` includes them for a first look, but such a result is biased and never counts as support. Keep reports private: Upstox allows its data for your own use only.
 

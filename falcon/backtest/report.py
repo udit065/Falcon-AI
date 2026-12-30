@@ -126,6 +126,12 @@ def markdown(report: Report) -> str:
     )
     prices = ", ".join(f"{count} {kind}" for kind, count in report.prices.items()) or "none"
     out.append(f"- Option prices behind the simulated trades: {prices}.")
+    out.append(
+        "- Trades are closed by the paper trading rules: part sales at the targets, breakeven and "
+        "trailing stops, time, expiry, and at the scan times IV and time decay. Exits because "
+        "momentum, the setup or the evidence turned are not simulated, so paper trades can end "
+        "earlier than these."
+    )
     if report.prices.get("rebuilt"):
         out.append(
             f"- Rebuilt prices come from traded prices with an assumed spread of "
@@ -172,6 +178,10 @@ def _strategy(s: StrategyReport) -> list[str]:
         out += [
             f"Average win Rs {_n(a.average_win, ',.0f')}, average loss "
             f"Rs {_n(a.average_loss, ',.0f')}, achieved reward to risk {_n(a.risk_reward)}.",
+            "",
+            "What closed the trades: "
+            + (", ".join(f"{why.lower()} {n}" for why, n in sorted(a.exits.items())) or "-")
+            + ".",
             "",
         ]
     if s.folds:

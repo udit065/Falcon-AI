@@ -82,7 +82,7 @@ H, I and J can run in parallel. L can start on `FakeMarket` beside them. K comes
 | Piece | Modules | Folders | Needs |
 |---|---|---|---|
 | **M. Risk** | 21 | `risk` | Contracts |
-| **N. Paper trading and exits** | 22, 24 | `paper`, `management` | L, M. Restart recovery, partial booking, expiry handling, one position per signal. `falcon.management.advance` reads no database, so backtests can use the same exits; they still close at one target. |
+| **N. Paper trading and exits** | 22, 24 | `paper`, `management` | L, M. Restart recovery, partial booking, expiry handling, one position per signal. `falcon.management.advance` reads no database, and backtests use it too, without the exits that need fresh evidence. |
 
 ## Release 4: advanced intelligence
 

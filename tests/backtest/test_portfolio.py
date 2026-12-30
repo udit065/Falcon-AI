@@ -8,6 +8,7 @@ from falcon.backtest.costs import order_cost, rate_on
 from falcon.backtest.metrics import drawdown, measure, summarise
 from falcon.backtest.portfolio import Choice, daily_equity, run
 from falcon.backtest.strategies import BASE, COMPLETE, STRATEGIES, judge
+from falcon.backtest.trades import Exit
 from falcon.contracts import Component, OptionType
 
 CHOICE = Choice(0.25, 0.1, "standard")
@@ -45,7 +46,7 @@ def test_size_comes_from_the_risk_limit():
     # 1% of 50 lakh is 50,000; one lot risks (100.5 - 70) x 100 = 3,050.
     assert trade.quantity == 1600
     assert trade.buy == pytest.approx(100.5)
-    assert trade.sell == pytest.approx(160)  # a target is a limit order: no slippage
+    assert trade.closed.sales[0].price == pytest.approx(160)  # a limit order
     assert trade.net == pytest.approx((160 - 100.5) * 1600 - trade.costs)
     assert trade.costs > 0
 
@@ -53,8 +54,8 @@ def test_size_comes_from_the_risk_limit():
 def test_a_stop_pays_slippage_and_more_of_it_under_stress():
     normal = run([setup(MONDAY, -1)], BASE, CHOICE, config()).trades[0]
     stress = run([setup(MONDAY, -1)], BASE, CHOICE, config(), 2).trades[0]
-    assert normal.sell == pytest.approx(70 * 0.995)
-    assert stress.sell == pytest.approx(70 * 0.99)
+    assert normal.closed.sales[0].price == pytest.approx(70 * 0.995)
+    assert stress.closed.sales[0].price == pytest.approx(70 * 0.99)
     assert normal.r < -1
 
 
@@ -158,6 +159,57 @@ def test_open_positions_are_valued_daily():
     trades = run([item], BASE, CHOICE, config()).trades
     first = daily_equity(trades, [MONDAY], 5_000_000)[0]
     assert first == pytest.approx(5_000_000 + (100 - trades[0].buy) * trades[0].quantity)
+
+
+def in_parts():
+    """Buy at 100; a third is sold at 130 on Monday, the rest at 110 on Wednesday."""
+    exits = [
+        Exit(at=ist(MONDAY, 13), price=130, reason="TARGET 1", slips=False),
+        Exit(at=ist(MONDAY + timedelta(days=2), 13), price=110, reason="TRAILING STOP", slips=True),
+    ]
+    item = setup(MONDAY, 1, exits=exits)
+    outcome = item.candidates[OptionType.CE].outcomes["standard"]
+    outcome = outcome.model_copy(update={"booked": (0.33, 0.67, 1.0)})
+    item.candidates[OptionType.CE].outcomes["standard"] = outcome
+    return item
+
+
+def test_part_sales_by_hand():
+    cfg = config()
+    trade = run([in_parts()], BASE, CHOICE, cfg).trades[0]
+    first, second = trade.closed.sales
+    assert (trade.quantity, first.quantity, second.quantity) == (1600, 500, 1100)
+    assert (first.price, second.price) == (130, pytest.approx(110 * 0.995))
+    costs = (
+        order_cost(cfg, MONDAY, 100.5 * 1600, sell=False)
+        + order_cost(cfg, MONDAY, 130 * 500, sell=True)
+        + order_cost(cfg, MONDAY, 110 * 0.995 * 1100, sell=True)
+    )
+    assert trade.costs == pytest.approx(costs)
+    assert trade.net == pytest.approx(130 * 500 + 110 * 0.995 * 1100 - 100.5 * 1600 - costs)
+    assert trade.r == pytest.approx(trade.net / (30.5 * 1600))
+    assert trade.why == "TRAILING STOP"
+
+
+def test_a_part_sale_gives_back_money_but_not_the_place():
+    # 4% of 50 lakh is Rs 2,00,000 in all; the first trade uses Rs 1,60,800 of it.
+    cfg = config(portfolio=PortfolioConfig(max_premium_deployed_pct=4, max_open_positions=2))
+    before = setup(MONDAY, 1, symbol="B", hour=12)
+    after = setup(MONDAY, 1, symbol="C", hour=14)
+    same = setup(MONDAY, 1, hour=14)
+    assert run([in_parts(), before], BASE, CHOICE, cfg).trades[1].quantity == 300
+    assert run([in_parts(), after], BASE, CHOICE, cfg).trades[1].quantity == 800
+    assert run([in_parts(), same], BASE, CHOICE, cfg).skipped == {"already holds this stock": 1}
+
+
+def test_a_partly_sold_position_is_valued_daily():
+    trade = run([in_parts()], BASE, CHOICE, config()).trades[0]
+    monday, wednesday = daily_equity(
+        [trade], [MONDAY, MONDAY + timedelta(days=2)], 5_000_000
+    )
+    gain = trade.closed.gain(trade.closed.sales[0])
+    assert monday == pytest.approx(5_000_000 + gain + (100 - trade.buy) * 1100)
+    assert wednesday == pytest.approx(5_000_000 + trade.net)
 
 
 def test_drawdown_and_empty_results():

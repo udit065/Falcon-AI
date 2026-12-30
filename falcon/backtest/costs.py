@@ -1,7 +1,7 @@
 """What it costs to buy and later sell a stock option, with the rates of the day.
 
-Falcon AI only buys options and closes them by selling, so exercise is not priced: every
-trade is closed before the expiry week (`expiry_exit_days`).
+Falcon AI only buys options and closes them by selling, so exercise is not priced: trades are
+closed before the expiry week (`expiry_exit_days` in config/management.yaml).
 """
 
 from __future__ import annotations

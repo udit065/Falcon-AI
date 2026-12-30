@@ -4,7 +4,7 @@ from datetime import date, datetime, timedelta
 
 from falcon.backtest.collect import Candidate, Setup
 from falcon.backtest.config import BacktestConfig, ExitRule, ValidationConfig
-from falcon.backtest.trades import Outcome, Why
+from falcon.backtest.trades import Exit, Outcome
 from falcon.contracts import (
     Candle,
     Component,
@@ -13,6 +13,7 @@ from falcon.contracts import (
     OptionType,
     Provenance,
     Quote,
+    Stock,
     Timeframe,
     TradePlan,
 )
@@ -20,6 +21,7 @@ from falcon.core.clock import IST
 
 MONDAY = date(2026, 12, 14)
 KEY = "NSE_FO|1"
+STOCK = Stock(symbol="TESTCO", instrument_key="NSE_EQ|1")
 
 
 def ist(day, hour, minute=0):
@@ -67,6 +69,9 @@ class Prices:
             ),
         )  # fmt: skip
 
+    def chain(self, symbol, expiry, as_of):
+        return None
+
     def candles(self, key, timeframe, as_of, limit):
         closed = [b for s, b in sorted(self.bars.items()) if s + timedelta(minutes=5) <= as_of]
         return tuple(closed[-limit:])
@@ -106,7 +111,7 @@ def weekdays(count, first=date(2026, 5, 4)):
 def setup(
     day, result, *, symbol="TESTCO", side=OptionType.CE, share=0.8, days_held=1, hour=11,
     points=None, prices="recorded", traps=(), volume_lots=10_000, assumed=False, regime=(),
-    entry=100.0, lot=100,
+    entry=100.0, lot=100, exits=None,
 ):  # fmt: skip
     """A setup whose trade ends `result` times its risk of 30% of the premium."""
     base = (Component.TREND_STRUCTURE, 15), (Component.PRICE_MOMENTUM, 10), (
@@ -118,9 +123,15 @@ def setup(
         }
     as_of = ist(day, hour)
     outcome = Outcome(
-        entry_at=as_of + timedelta(minutes=5), entry=entry, stop=entry * 0.7, target=entry * 1.6,
-        exit_at=ist(day, 14) + timedelta(days=days_held), exit=entry * (1 + 0.3 * result),
-        why=Why.STOP if result < 0 else Why.TARGET, reached_target1=result >= 1,
+        entry_at=as_of + timedelta(minutes=5), entry=entry, stop=entry * 0.7,
+        lots=1000, booked=(0.0, 1.0, 1.0),
+        exits=exits or [
+            Exit(
+                at=ist(day, 14) + timedelta(days=days_held), price=entry * (1 + 0.3 * result),
+                reason="STOP" if result < 0 else "TARGET 2", slips=result < 0,
+            )
+        ],
+        reached_target1=result >= 1,
         reached_target2=result >= 2, marks={day: entry}, prices=prices,
     )  # fmt: skip
     candidate = Candidate(

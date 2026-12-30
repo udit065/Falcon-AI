@@ -4,8 +4,10 @@ It follows `falcon.decision.engine.ProbabilityModel`. The numbers come from a mo
 trained on past trades of the same plan, tested on later days and approved by the owner. In
 every other case the answer is None, which means UNKNOWN: an unproven number is never shown.
 
-The trade is assumed to end as in the backtest's standard exit: at target 2, at the stop, or
-after the holding time. Partial booking and trailing stops are not in these numbers.
+The trade is assumed to end as in the backtest's standard exit, which follows the paper trading
+rules. The expected result is for one lot, which cannot be sold in parts: it closes at target 2,
+at the first, breakeven or trailing stop, or when its time is up. The chance of the stop is that
+of the first stop. Exits because the evidence turned are not in these numbers.
 """
 
 from __future__ import annotations
@@ -73,12 +75,12 @@ class ProbabilityEngine:
         if (x < fitted.low).any() or (x > fitted.high).any():
             return None
         chances = fitted.predict(x)
-        full, then_stopped, then_closed, stopped, _ = (float(c) for c in chances[0])
+        full, then_closed, stopped, _ = (float(c) for c in chances[0])
         risk = plan.entry - plan.stop_loss
         expected = {name: float(fitted.expect(chances, name)[0]) for name in fitted.means}
         return Probability(
-            target1=min(1.0, full + then_stopped + then_closed), target2=full,
-            stop_loss=min(1.0, then_stopped + stopped),
+            target1=min(1.0, full + then_closed), target2=full,
+            stop_loss=stopped,
             expected_pnl_per_lot=round(expected["r"] * risk * plan.contract.lot_size, 2),
             expected_holding_days=max(0.0, expected["days"]),
             calibrated=True, sample_size=fitted.samples,
