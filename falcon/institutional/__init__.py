@@ -1,1 +1,7 @@
-"""Not built yet. See docs/BUILD_PLAN.md for the piece that owns this package."""
+"""Module 10: what big investors disclosed, and, kept apart from it, what trading suggests."""
+
+from falcon.institutional.engine import InstitutionalEngine
+
+ENGINE = InstitutionalEngine()
+
+__all__ = ["ENGINE", "InstitutionalEngine"]
