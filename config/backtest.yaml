@@ -1,0 +1,57 @@
+# Module 23, backtesting. The requirement document names the tests but gives no numbers.
+
+# When to look for trades, and how an order is filled.
+scan_times: ["10:30", "12:30", "14:15"]  # provisional: from 10:30, an hour-old chain is from today
+entry_delay_minutes: 5       # provisional: from decision to order
+entry_window_minutes: 15     # provisional: after this an unfilled order is dropped
+max_quote_age_minutes: 15    # provisional: older prices can neither fill nor close a trade
+slippage_pct: 0.5            # provisional: of premium, on each side, on top of the bid/ask spread
+assumed_spread_pct: 2.0      # provisional: used only where bid and ask were never recorded
+expiry_exit_days: 4          # provisional: out before the physical-delivery margin days (E-4)
+
+# Entry range, stop and targets come from the live trade plan (falcon/decision/plan.py). These are
+# ways to use it: how far the stop is, as a multiple of the plan's, which target closes the trade,
+# and the calendar days held. The first is the standard; the others test how sensitive results are.
+exits:                       # provisional
+  standard: {stop_scale: 1, target: 2, holding_days: 3}
+  tight_stop: {stop_scale: 0.7, target: 2, holding_days: 3}
+  wide_stop: {stop_scale: 1.4, target: 2, holding_days: 3}
+  near_target: {stop_scale: 1, target: 1, holding_days: 3}
+  far_target: {stop_scale: 1, target: 3, holding_days: 3}
+  longer_hold: {stop_scale: 1, target: 2, holding_days: 7}
+
+# The capital and the main risk limits come from config/risk.yaml, so they are kept in one place.
+max_volume_share_pct: 2      # provisional: most of the option's volume so far that day in one trade
+
+# Thresholds tried, as a share of the weight that the strategy uses.
+min_scores: [0.25, 0.35, 0.45, 0.55, 0.65]  # provisional
+min_leads: [0.10, 0.20]                      # provisional
+min_coverage: 0.5                            # provisional
+
+validation:
+  train_days: 60             # provisional: trading days
+  test_days: 20              # provisional
+  gap_days: 5                # provisional: trading days left out, so that no trade is in both
+  holdout_share: 0.2         # provisional: the last days, used once at the end
+  min_train_trades: 20       # provisional: fewer trades choose nothing
+  min_test_trades: 100       # provisional: fewer out-of-sample trades prove nothing
+  min_holdout_trades: 30     # provisional
+  simulations: 2000
+  block_days: 5              # provisional: days resampled together, because trades overlap
+  confidence: 0.95
+  stress_slippage: 2         # provisional: results must survive this many times the slippage
+  seed: 23
+
+# Charges by date. Brokerage is the owner's plan: Zerodha and Upstox Plus Rs 20, Upstox Basic Rs 30.
+brokerage_per_order: 20
+gst_pct: 18
+sebi_pct: 0.0001             # Rs 10 a crore
+stamp_pct: 0.003             # on the purchase
+stt_sell_pct:                # on the premium when an option is sold
+  2023-04-01: 0.0625
+  2024-10-01: 0.1
+  2026-04-01: 0.15
+exchange_pct:                # NSE, on the premium, each side
+  2023-04-01: 0.0495         # Zerodha's figure for the months before October 2024; tiered before
+  2024-10-01: 0.03503
+  2026-03-01: 0.03553

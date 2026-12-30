@@ -39,6 +39,7 @@ def _start(database_url: str) -> None:
     from falcon.data.config import load as load_data_config
     from falcon.data.market import DbMarketData
     from falcon.decision import DecisionEngine
+    from falcon.pipeline.account import AccountGate
     from falcon.pipeline.config import load
     from falcon.pipeline.scan import Scanner
     from falcon.strikes import SELECTOR
@@ -48,10 +49,9 @@ def _start(database_url: str) -> None:
     assert_paper_only()
     logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(levelname)s %(message)s")
     engine = make_engine(database_url)
-    _scanner = Scanner(
-        DbMarketData(engine, load_data_config()), StoredUniverse(engine), engines(),
-        DecisionEngine(SELECTOR, DETECTOR), None, load(),
-    )  # fmt: skip
+    data = DbMarketData(engine, load_data_config())
+    decider = DecisionEngine(SELECTOR, DETECTOR, risk=AccountGate(engine, data))
+    _scanner = Scanner(data, StoredUniverse(engine), engines(), decider, None, load())
 
 
 def examine(stock: Stock, as_of: datetime, signals: Sequence[Signal]) -> Any:
