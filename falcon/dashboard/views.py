@@ -18,6 +18,7 @@ from falcon.contracts import (
     DataStatus,
     Decision,
     Evidence,
+    PortfolioRisk,
     Signal,
     TrapKind,
 )
@@ -396,6 +397,17 @@ def performance(positions: Sequence[Position]) -> dict[str, float | int | None]:
         "average_loss": sum(lost) / len(lost) if lost else None,
         "profit_factor": sum(won) / -sum(lost) if lost else None,
     }  # fmt: skip
+
+
+def scenarios(risk: PortfolioRisk) -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "What happens": s.name.replace("_", " ").capitalize(),
+            "Effect on the account": s.pnl,
+            "Counted as fully lost": ", ".join(s.assumed_total_loss),
+        }
+        for s in sorted(risk.scenarios, key=lambda s: s.pnl)
+    )
 
 
 def _percent(value: float | None) -> float | None:

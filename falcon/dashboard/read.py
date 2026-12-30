@@ -11,13 +11,15 @@ from datetime import date, datetime, timedelta
 
 from sqlalchemy import Engine, func, inspect, select, tuple_
 
-from falcon.contracts import Decision, Signal, Timeframe
+from falcon.contracts import Decision, PortfolioRisk, Signal, Timeframe
 from falcon.core.clock import IST, now
 from falcon.core.db import (
     CandleRow,
     DataQualityLog,
+    EquityRow,
     EvidenceRow,
     FillRow,
+    HaltRow,
     PositionRow,
     QuoteRow,
     SignalRow,
@@ -209,6 +211,18 @@ class Reader:
                     .order_by(func.sum(DataQualityLog.count).desc())
                 )
             ]
+
+    def risk(self) -> PortfolioRisk | None:
+        """The paper account as it was last checked."""
+        with self._sessions() as session:
+            row = session.scalar(select(EquityRow).order_by(EquityRow.at.desc()).limit(1))
+            return PortfolioRisk.model_validate(row.payload) if row else None
+
+    def stopped(self) -> str | None:
+        """Why the emergency stop is on, or None when it is off."""
+        with self._sessions() as session:
+            row = session.scalar(select(HaltRow).order_by(HaltRow.id.desc()).limit(1))
+            return row.reason if row and row.halted else None
 
     def positions(self) -> list[Position]:
         """Every paper trade, newest first."""

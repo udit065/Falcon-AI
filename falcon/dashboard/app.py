@@ -53,7 +53,7 @@ NUMBERS = {
         name: st.column_config.NumberColumn(name, format="%,.0f")
         for name in (
             "CE OI", "CE OI today", "CE volume", "PE OI", "PE OI today", "PE volume",
-            "Profit or loss", "Already booked",
+            "Profit or loss", "Already booked", "Effect on the account",
         )
     },
     "CE IV %": st.column_config.NumberColumn("CE IV %", format="%.1f"),
@@ -437,13 +437,44 @@ def trades(found: Scan | None) -> None:
     table(views.journal(positions), "No closed trades yet.")
 
 
+def risk_page(found: Scan | None) -> None:
+    st.title("Portfolio risk")
+    st.caption("The pretend account. Its limits are in config/risk.yaml.")
+    if found is None:
+        st.info("Nothing is stored yet.")
+        return
+    why = reader().stopped()
+    if why:
+        st.error(f"**Emergency stop is ON:** no new trades. Reason: {_plain(why)}", icon="⛔")
+    risk = reader().risk()
+    if risk is None:
+        st.info("The account has not been checked yet. This page fills in with paper trading.")
+        return
+    st.caption(f"Checked {views.when(risk.as_of)}.")
+    boxes = st.columns(4)
+    boxes[0].metric("Account value", views.rupees(risk.equity))
+    boxes[1].metric("Today", views.rupees(risk.day_pnl))
+    boxes[2].metric("Money in options", views.rupees(risk.premium_deployed))
+    boxes[3].metric(
+        "Lost if every stop is hit", views.rupees(risk.premium_at_risk),
+        help="A price gap can cost more than this.",
+    )  # fmt: skip
+    fall = views.UNKNOWN if risk.drawdown_pct is None else f"{risk.drawdown_pct:.1f}%"
+    st.markdown(
+        f"Started with **{views.rupees(risk.capital)}**. Open positions: "
+        f"**{risk.open_positions}**. Below the highest value: **{fall}**."
+    )
+    if risk.warnings:
+        bullets(risk.warnings)
+    if risk.open_positions:
+        st.subheader("If this happened now")
+        table(views.scenarios(risk), "No scenario could be worked out.")
+
+
 def later(found: Scan | None) -> None:
     st.title("Not built yet")
     st.caption("These parts of the plan have no data yet, so Falcon shows nothing for them.")
-    for name, text in {
-        "Portfolio risk": "How much of the paper capital is at risk, and the daily loss limit.",
-        **views.NOT_BUILT,
-    }.items():
+    for name, text in views.NOT_BUILT.items():
         st.markdown(f"**{name}**  \n{text}")
 
 
@@ -531,6 +562,7 @@ PAGES = {
     "futures": page(futures, "Futures", "📈", "futures"),
     "sectors": page(sector_page, "Sector rotation", "🔄", "sectors"),
     "trades": page(trades, "Paper trades", "📒", "trades", needs_scan=False),
+    "risk": page(risk_page, "Portfolio risk", "🛡️", "risk", needs_scan=False),
     "health": page(health, "System health", "🩺", "health", needs_scan=False),
     "later": page(later, "Not built yet", "🚧", "later", needs_scan=False),
 }
@@ -545,7 +577,7 @@ def main() -> None:
         {
             "Today": [p["overview"], p["scanner"], p["best"], p["stock"]],
             "Analysis": [p["smc"], p["chain"], p["futures"], p["sectors"]],
-            "Trades": [p["trades"]],
+            "Trades": [p["trades"], p["risk"]],
             "System": [p["health"], p["later"]],
         }
     )

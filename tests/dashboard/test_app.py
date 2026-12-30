@@ -13,7 +13,7 @@ from falcon.testing import FakeMarket
 APP = str(Path(launcher.__file__).with_name("app.py"))
 PAGES = (
     "overview", "scanner", "best", "stock", "smc", "option_chain", "futures", "sector_page",
-    "trades", "later", "health",
+    "trades", "risk_page", "later", "health",
 )  # fmt: skip
 
 

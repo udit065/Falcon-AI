@@ -10,7 +10,9 @@ from falcon.contracts import (
     DataStatus,
     Decision,
     Evidence,
+    PortfolioRisk,
     Provenance,
+    ScenarioResult,
     Signal,
     TradePlan,
 )
@@ -27,6 +29,7 @@ from falcon.core.db import (
 from falcon.dashboard import views
 from falcon.dashboard.read import Reader, made_up
 from falcon.pipeline.store import ScanStore, signal_id
+from falcon.risk import RiskStore
 
 NOON = datetime(2026, 12, 28, 12, 0, tzinfo=IST)
 
@@ -154,6 +157,27 @@ def test_paper_trades_are_counted_after_costs(db):
     assert result["profit_factor"] == 0
     assert list(views.open_trades(list(found.values()))["Stock"]) == ["AAA"]
     assert list(views.journal(list(found.values()))["Stock"]) == ["BBB"]
+
+
+def test_the_risk_page_shows_the_last_check_and_the_emergency_stop(db):
+    assert Reader(db).risk() is None and Reader(db).stopped() is None
+    store = RiskStore(db)
+    for minutes, equity in ((0, 5_000_000), (5, 4_950_000)):
+        store.record(
+            PortfolioRisk(
+                as_of=NOON + timedelta(minutes=minutes), capital=5_000_000, cash=equity,
+                equity=equity, day_pnl=0, day_low_pnl=0, drawdown_pct=0, open_positions=1,
+                premium_deployed=0, premium_at_risk=0, halted=False,
+                scenarios=(ScenarioResult(name="gap_against_5", pnl=-9000),),
+            )
+        )  # fmt: skip
+    risk = Reader(db).risk()
+    assert risk.equity == 4_950_000
+    assert views.scenarios(risk)["What happens"][0] == "Gap against 5"
+    store.halt("Checking a price", NOON)
+    assert Reader(db).stopped() == "Checking a price"
+    store.resume("Fine again", NOON)
+    assert Reader(db).stopped() is None
 
 
 def test_made_up_prices_are_recognised():
