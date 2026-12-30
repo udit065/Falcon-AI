@@ -58,6 +58,18 @@ BUY CE and BUY PE stay switched off until three things exist: a minimum score th
 
 The paper capital and every risk limit are in `config/risk.yaml`.
 
+## Foreign markets and news
+
+```
+python -m falcon.global_markets refresh   # each morning after 5:00, before the market opens
+python -m falcon.global_markets show TCS  # what is known, and what it may mean for a stock
+python -m falcon.news run                 # looks every hour; leave it running
+python -m falcon.news show                # world stories that count now, and the stocks they touch
+python -m falcon.news show TCS            # everything that counts for one stock
+```
+
+Foreign closes and company news need the Upstox token; the rest comes from public sites. Which sites, and why others are left out, is in [the list of sources](docs/DATA_SOURCES.md). News is sorted by fixed word lists in `config/news.yaml`, so it can misread a headline. Without a look in the last two hours its answer is STALE and adds nothing to the score.
+
 ## Trade on paper
 
 ```

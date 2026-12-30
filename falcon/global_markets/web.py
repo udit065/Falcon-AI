@@ -68,7 +68,7 @@ class PublicWeb:
                     problem = f"HTTP {response.status_code}"
             except httpx.ProxyError as error:
                 raise WebError(f"{host}: the network refused the connection.") from error
-            except httpx.TransportError as error:
+            except httpx.RequestError as error:
                 problem = type(error).__name__
                 continue
             if response.status_code != 429 and response.status_code < 500:

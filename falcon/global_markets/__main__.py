@@ -27,6 +27,15 @@ from falcon.global_markets.readings import Reading
 from falcon.global_markets.sources import CLOSE, FIGURES, MACRO, closes
 from falcon.global_markets.web import PublicWeb, WebError
 
+# The words that the sources ask for.
+NOTICE = (
+    "Sources: US Treasury, ECB, US Bureau of Labor Statistics, Federal Reserve Bank of New York. "
+    "BLS.gov cannot vouch for the data or analyses derived from these data after the data have "
+    "been retrieved from BLS.gov. The Effective Federal Funds Rate data is subject to the Terms "
+    "of Use posted at newyorkfed.org. The New York Fed is not responsible for publication of this "
+    "data by Falcon AI, does not sanction or endorse it, and has no liability for your use."
+)
+
 
 def refresh(store: ExternalStore, client: UpstoxClient, web: PublicWeb) -> int:
     """One source that fails does not stop the others."""
@@ -66,6 +75,8 @@ def show(data: DbMarketData, symbol: str | None) -> int:
     for line in (*world.events, *world.policy):
         print(f"  {line}")
     print(f"  Not known: {'; '.join(world.missing)}.")
+    if world.figures:
+        print(NOTICE)
     if symbol:
         stock = Stock(symbol=symbol, instrument_key=f"NSE_EQ|{symbol}")
         found = ENGINE.evaluate(stock, as_of, data, None)[0]  # type: ignore[arg-type]
