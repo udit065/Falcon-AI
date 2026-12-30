@@ -82,7 +82,7 @@ H, I and J can run in parallel. L can start on `FakeMarket` beside them. K comes
 | Piece | Modules | Folders | Needs |
 |---|---|---|---|
 | **M. Risk** | 21 | `risk` | Contracts |
-| **N. Paper trading and exits** | 22, 24 | `paper`, `management` | L, M. Restart recovery, partial booking, expiry handling, one position per signal. `falcon.management.advance` reads no database, so backtests can use the same exits; they still close at one target. |
+| **N. Paper trading and exits** | 22, 24 | `paper`, `management` | L, M. Restart recovery, partial booking, expiry handling, one position per signal. `falcon.management.advance` reads no database, and backtests use it too, without the exits that need fresh evidence. |
 
 ## Release 4: advanced intelligence
 
@@ -116,6 +116,9 @@ Checked on 29 December 2026 in Upstox's API documentation, unless noted.
 - Bulk quotes take 500 instruments a request; option Greeks take 50. The sample response gives IV as a fraction (0.336).
 - Instrument file: `https://assets.upstox.com/market-quote/instruments/exchange/NSE.json.gz`, refreshed about 6 AM. Checked against the file of 29 December 2026: 218 F&O stocks and 36,916 stock contracts over three monthly expiries. `tick_size` is in paise (5.0 means Rs 0.05), `expiry` is in epoch milliseconds, and 35 stocks have different lot sizes for different expiries. Exchange tokens can be reused after expiry, so `contract` is keyed by instrument and expiry.
 - Upstox also has FII, DII, news, corporate action, shareholding and holiday APIs under the same read-only token. Use them first in Release 4. For news, use `category=instrument_keys` only, since the other categories read the account.
+- Company fundamentals (`/v2/fundamentals/{isin}/...`), checked 30 December 2026: quarterly revenue, "operating profit" (in the documented example this is profit before tax) and net profit for the last four quarters; full statements yearly only; no EBITDA, debt, estimates, order book, segments or guidance, and no publication date. Corporate actions are recent ones only, refreshed at 5 AM. There is no API for announcements or results dates ([forum answers](https://community.upstox.com/t/15724)). The private-use permission covers this data too ([answer of 1 December 2026](https://community.upstox.com/t/18970)).
+- BSE's [disclaimer](https://www.bseindia.com/static/about/disclaimer) forbids reproducing its website's information, so BSE is not used as a source either.
+- Results are due within 45 days of a quarter's end and 60 days of the financial year's end (SEBI LODR regulation 33).
 - Stock options expire monthly, normally the last Tuesday, moved earlier for holidays. Lot sizes changed for some stocks from late 2026 ([Bajaj Broking](https://www.bajajbroking.in/share-market-news/sebi-f-and-o-rules-2026-expiry-days-lot-sizes-and-limits)). Always read both from the instrument file; never calculate them.
 - From 1 April 2026, STT is 0.15% of premium when an option is sold, and 0.15% when one is exercised ([ICICI Direct](https://www.icicidirect.com/ilearn/futures-and-options/articles/stt-changes-in-budget-2026-what-f-o-traders-should-know)).
 - Other charges on stock options: NSE 0.03553% of premium on each side from 1 March 2026 ([NSE circular](https://nsearchives.nseindia.com/content/circulars/FA73061.pdf)), stamp duty 0.003% on the purchase, SEBI Rs 10 a crore, and 18% GST on brokerage, NSE and SEBI charges ([Zerodha](https://www.zerodha.com/charges)). Rates by date are in `config/backtest.yaml`.

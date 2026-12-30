@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 from datetime import date, time
-from typing import Annotated, Literal, Self
+from typing import Annotated, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from falcon.core import config
+from falcon.management import ManagementConfig
+from falcon.management import load as load_management
 from falcon.risk.config import load as load_risk
 
 Positive = Annotated[float, Field(gt=0)]
@@ -20,11 +22,16 @@ class Settings(BaseModel):
 
 
 class ExitRule(Settings):
-    """A way to use the stop and targets of the live trade plan."""
+    """What to change in the paper trading exits. Nothing set means exactly those."""
 
     stop_scale: Annotated[float, Field(gt=0, le=2)] = 1  # times the plan's distance to the stop
-    target: Literal[1, 2, 3] = 2
-    holding_days: Count = 3  # calendar days
+    booked_after_target: tuple[Share, Share, Share] | None = None
+    trail_r: Positive | None = None
+    holding_days: Count | None = None  # calendar days
+
+    def management(self, live: ManagementConfig) -> ManagementConfig:
+        changes = self.model_dump(exclude={"stop_scale"}, exclude_none=True)
+        return ManagementConfig(**{**live.model_dump(), **changes})
 
 
 class PortfolioConfig(Settings):
@@ -63,10 +70,10 @@ class BacktestConfig(Settings):
     max_quote_age_minutes: Positive = 15
     slippage_pct: Percent = 0.5
     assumed_spread_pct: Annotated[float, Field(gt=0, lt=100)] = 2.0
-    expiry_exit_days: Annotated[int, Field(ge=0)] = 4
     exits: Annotated[dict[str, ExitRule], Field(min_length=1)] = {
         "standard": ExitRule()
     }
+    management: ManagementConfig = ManagementConfig()
     portfolio: PortfolioConfig = PortfolioConfig()
     max_volume_share_pct: Annotated[float, Field(gt=0, le=100)] = 2
     min_scores: Annotated[tuple[Share, ...], Field(min_length=1)] = (0.25, 0.45, 0.65)
@@ -88,7 +95,9 @@ class BacktestConfig(Settings):
         if self.entry_window_minutes < self.entry_delay_minutes:
             raise ValueError("The entry window must be at least as long as the entry delay.")
         # Five trading days are seven calendar days.
-        longest = max(rule.holding_days for rule in self.exits.values())
+        longest = max(
+            rule.management(self.management).holding_days for rule in self.exits.values()
+        )
         if self.validation.gap_days * 7 / 5 < longest:
             raise ValueError("gap_days must cover the longest holding time, or tests overlap.")
         return self
@@ -99,6 +108,8 @@ class BacktestConfig(Settings):
 
 
 def load() -> BacktestConfig:
+    """With the exit rules of config/management.yaml and the limits of config/risk.yaml."""
     limits = load_risk()
     portfolio = PortfolioConfig(**{n: getattr(limits, n) for n in PortfolioConfig.model_fields})
-    return config.load("backtest", BacktestConfig).model_copy(update={"portfolio": portfolio})
+    own = config.load("backtest", BacktestConfig).model_dump()
+    return BacktestConfig(**{**own, "portfolio": portfolio, "management": load_management()})

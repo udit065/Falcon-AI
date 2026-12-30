@@ -154,3 +154,12 @@ def test_settings_file_is_valid_and_the_gap_covers_every_exit():
     assert cfg.standard_exit == "standard"
     with pytest.raises(ValidationError, match="gap_days"):
         config(exits={"standard": ExitRule(holding_days=30)})
+
+
+def test_the_standard_exit_is_paper_trading():
+    from falcon.management import load as load_management
+
+    cfg = load()
+    assert cfg.standard_exit == "standard"
+    assert cfg.exits["standard"] == ExitRule()
+    assert cfg.exits["standard"].management(cfg.management) == load_management()

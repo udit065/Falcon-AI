@@ -1,1 +1,7 @@
-"""Not built yet. See docs/BUILD_PLAN.md for the piece that owns this package."""
+"""Module 11: company results and how the market took them."""
+
+from falcon.fundamentals.engine import FundamentalsEngine
+
+ENGINE = FundamentalsEngine()
+
+__all__ = ["ENGINE", "FundamentalsEngine"]
