@@ -139,6 +139,29 @@ It runs the same engines and trade plans on past days, buys at the ask, sells at
 
 Days before the first stored stock list are left out. `--assume-universe` includes them for a first look, but such a result is biased and never counts as support. Keep reports private: Upstox allows its data for your own use only.
 
+## Load the past
+
+Double-click `Load past prices.bat`, or run:
+
+```
+python -m falcon.backtest past                          # everything since October 2024
+python -m falcon.backtest past --from 2026-07-01        # only since then
+python -m falcon.backtest backup                        # copy it to a private GitHub repository
+python -m falcon.backtest restore                       # and back into an empty database
+```
+
+It needs an Upstox account on the Plus plan; the read-only Analytics Token in `.env` is enough. It loads the F&O stock list of every past day, including stocks that NSE has removed since, then the stocks' prices, then futures and options: the newest six expiries first, and in them the most traded stocks first. Everything takes days, so stop it whenever you like: it goes on where it stopped. It uses only requests that live prices and scans leave over, and stops at 25% battery or below 3 GB of free disk space.
+
+What to know about this data:
+
+- A day can be tested once all options of all stocks for that day are loaded. Until then a backtest leaves it out, because testing only the most traded stocks would flatter the result. The AI models need no options, so they can be trained once step 2 of 3 is done.
+- It has 5-minute prices, volume and open interest, but no bid or ask. Spreads are assumed.
+- An open interest of 0 is stored as unknown. In old contracts many are 0 where that cannot be true.
+- A stock that was delisted, merged or got a new ISIN may be missing from the old lists.
+- After a split or bonus, older contracts are rescaled to today's shares. Those that traded while it happened are left out.
+
+**Backup.** Set `FALCON_BACKUP_REPO=name/falcon-data` in `.env`, and `past` also copies finished expiries to that repository, with your own Git sign-in. `DATES.md` there shows which dates are covered and what is missing, `dates.csv` the same for every stock. Nothing is sent if the repository is public, or if GitHub doesn't say. Upstox allows its data for private use only, so give nobody else access to it. Only past option prices are copied, never `.env` or the rest of the database.
+
 ## Train the AI models
 
 ```

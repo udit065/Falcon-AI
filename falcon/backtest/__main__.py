@@ -4,6 +4,9 @@
     python -m falcon.backtest run --from 2026-12-01 RELIANCE TCS   only these stocks
     python -m falcon.backtest run --demo                           made-up stocks, no data needed
     python -m falcon.backtest options --from 2026-11-15 RELIANCE   load listed options' history
+    python -m falcon.backtest past                                 stock lists, options since 2024
+    python -m falcon.backtest backup                               copy those to private GitHub
+    python -m falcon.backtest restore                              and load them back from it
 
 A run writes report.md and report.json to var/backtests. It can be stopped and started
 again. Keep the reports private: Upstox does not allow its data to be shown to others.
@@ -25,7 +28,7 @@ from falcon.backtest.demo import demo_market
 from falcon.backtest.market import GuardedMarket
 from falcon.backtest.validate import validate
 from falcon.core.clock import IST, now
-from falcon.core.config import load_env
+from falcon.core.config import load_env, secret
 from falcon.core.registry import engines
 from falcon.core.safety import assert_paper_only
 from falcon.strikes import SELECTOR
@@ -35,9 +38,12 @@ from falcon.traps import DETECTOR
 def main(arguments: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m falcon.backtest")
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("run", "options"):
+    for name in ("run", "options", "past", "backup", "restore"):
         command = commands.add_parser(name)
-        command.add_argument("symbols", nargs="*", type=str.upper, metavar="SYMBOL")
+        if name in ("backup", "restore"):
+            continue
+        if name != "past":
+            command.add_argument("symbols", nargs="*", type=str.upper, metavar="SYMBOL")
         command.add_argument("--from", dest="first", type=date.fromisoformat)
         if name == "run":
             command.add_argument("--to", dest="last", type=date.fromisoformat)
@@ -52,6 +58,10 @@ def main(arguments: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(levelname)s %(message)s")
     load_env()
     assert_paper_only()
+    if options.command == "past":
+        return _past(options)
+    if options.command in ("backup", "restore"):
+        return _copy(options.command)
     if not getattr(options, "demo", False) and options.first is None:
         parser.error("--from is needed")
     try:
@@ -103,6 +113,99 @@ def _run(options) -> int:
         print("No stored stock list or prices for these days. See the README.")
         return 1
     return _finish(setups, days, load(), options.out)
+
+
+def _past(options) -> int:
+    from falcon.backtest.backup import SETTING, Backup, BackupError
+    from falcon.backtest.past import EARLIEST, PastLoader, Stopped
+    from falcon.data.__main__ import App
+    from falcon.data.history import History
+    from falcon.data.upstox import UpstoxError
+    from falcon.start.processes import battery, only_one, stay_awake
+    from falcon.universe.config import load as load_universe
+    from falcon.universe.instruments import UniverseError, download
+
+    lock = only_one(Path("var") / "past.lock")
+    if lock is None:
+        print("This download is already running in another window.")
+        return 2
+    app = App()
+
+    def history(days: int) -> History:
+        longer = app.config.model_copy(
+            update={
+                "five_minute_history_days": max(days, app.config.five_minute_history_days),
+                "daily_history_days": max(days + 365, app.config.daily_history_days),
+            }
+        )
+        return History(app.client, app.store, longer, app.log)
+
+    def say(text: str) -> None:
+        print(f"{now().astimezone(IST):%H:%M}  {text}", flush=True)
+        app.log.flush()
+
+    def save() -> None:
+        """A backup that fails must not stop the download."""
+        repo = secret(SETTING)
+        if repo is None:
+            return
+        try:
+            Backup(app.engine, repo, say=say).run()
+        except (BackupError, OSError) as error:
+            say(f"The backup did not work, the download goes on: {error}")
+
+    print("Loading past prices. Close this window or press Ctrl+C to stop; what is loaded is kept,")
+    print("and it goes on from there next time. Live prices and scans come first.\n")
+    stay_awake(True)
+    try:
+        loader = PastLoader(
+            app.engine, app.client, history, app.config.context_indices, say=say, battery=battery,
+            save=save,
+        )  # fmt: skip
+        loader.run(options.first or EARLIEST, lambda: download(load_universe()).content)
+        print("\nEverything is loaded.")
+        return 0
+    except KeyboardInterrupt:
+        print("Stopped. What is loaded is kept.")
+        return 130
+    except (Stopped, UpstoxError, UniverseError) as error:
+        print(f"\n{error}")
+        return 2
+    finally:
+        stay_awake(False)
+        app.close()
+        lock.close()
+
+
+def _copy(command: str) -> int:
+    from falcon.backtest.backup import SETTING, Backup, BackupError, restore
+    from falcon.data.__main__ import App
+    from falcon.start.processes import only_one
+
+    repo = secret(SETTING)
+    if repo is None:
+        print(f"Add a line such as {SETTING}=name/falcon-data to .env first.")
+        return 2
+    lock = only_one(Path("var") / "past.lock")
+    if lock is None:
+        print("The download is running in another window. It makes the backup by itself.")
+        return 2
+    app = App()
+    try:
+        if command == "backup":
+            Backup(app.engine, repo).run()
+        else:
+            restore(app.engine, repo)
+        return 0
+    except KeyboardInterrupt:
+        print("Stopped. What was copied is kept.")
+        return 130
+    except (BackupError, OSError) as error:
+        print(error)
+        return 2
+    finally:
+        app.close()
+        lock.close()
 
 
 def _options(options) -> int:

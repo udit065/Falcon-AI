@@ -42,7 +42,7 @@ validation:
   stress_slippage: 2         # provisional: results must survive this many times the slippage
   seed: 23
 
-# Charges by date. Brokerage is the owner's plan: Zerodha and Upstox Plus Rs 20, Upstox Basic Rs 30.
+# Charges by date. Brokerage is the owner's plan: Zerodha and Upstox Basic Rs 20, Upstox Plus Rs 30.
 brokerage_per_order: 20
 gst_pct: 18
 sebi_pct: 0.0001             # Rs 10 a crore

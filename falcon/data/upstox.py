@@ -162,6 +162,7 @@ class UpstoxClient:
                 problem = f"HTTP {response.status_code}"
             self._log.add(Issue.API_FAILURE, "upstox", path[:96], problem=problem)
             if response.status_code in (401, 403):
+                problem = f"{problem} {_error_code(response)}".rstrip()
                 advice = (
                     "Check or renew the Analytics Token."
                     if self._has_token
@@ -216,6 +217,34 @@ class UpstoxClient:
                 continue
             out[candle.start] = candle
         return [out[start] for start in sorted(out)]
+
+    # Contracts that have expired (Upstox Plus). Their keys end in the expiry date.
+
+    def past_expiries(self, underlying_key: str) -> list[date]:
+        """Every past expiry of a share that Upstox knows. Empty if it never had options."""
+        params = {"instrument_key": underlying_key}
+        try:
+            found = self._get("/v2/expired-instruments/expiries", params)
+        except UpstoxAuthError:
+            raise
+        except UpstoxError as error:
+            if "UDAPI100011" in str(error):  # "Invalid instrument key": it has no contracts.
+                return []
+            raise
+        return sorted(date.fromisoformat(day) for day in found or [])
+
+    def past_contracts(self, underlying_key: str, expiry: date, kind: str) -> list[dict[str, Any]]:
+        """`kind` is "option" or "future". Upstox's own records, unchecked."""
+        params = {"instrument_key": underlying_key, "expiry_date": str(expiry)}
+        return self._get(f"/v2/expired-instruments/{kind}/contract", params) or []
+
+    def past_candles(
+        self, expired_key: str, timeframe: Timeframe, first: date, last: date
+    ) -> list[Candle]:
+        """One request. `expired_key` is such as NSE_FO|125966|23-11-2026."""
+        unit = {Timeframe.M5: "5minute", Timeframe.D1: "day"}[timeframe]
+        path = f"/v2/expired-instruments/historical-candle/{_escape(expired_key)}"
+        return self._candles(expired_key, timeframe, self._get(f"{path}/{unit}/{last}/{first}"))
 
     # Quotes
 

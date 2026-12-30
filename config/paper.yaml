@@ -9,8 +9,8 @@ max_volume_share_pct: 2      # provisional: the most of the option's volume toda
 reentry_wait_minutes: 60     # provisional
 max_entries_per_stock_a_day: 2  # provisional
 
-# Charges by date, the same as in config/backtest.yaml. Brokerage is what Zerodha and Upstox Plus
-# ask; Upstox Basic asks Rs 30. Selling at expiry costs the same tax; delivery charges of a
+# Charges by date, the same as in config/backtest.yaml. Brokerage is what Zerodha and Upstox Basic
+# ask; Upstox Plus asks Rs 30. Selling at expiry costs the same tax; delivery charges of a
 # settled option are not included, since trades close before the delivery days.
 brokerage_per_order: 20
 gst_pct: 18

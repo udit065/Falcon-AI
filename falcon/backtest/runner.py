@@ -20,6 +20,7 @@ from sqlalchemy import Engine, func, select
 from falcon.backtest.collect import Collector, Setup, trading_days
 from falcon.backtest.config import BacktestConfig, load
 from falcon.backtest.market import AssumedUniverse, GuardedMarket, RebuiltMarket
+from falcon.backtest.past import without_unfinished
 from falcon.contracts import Stock
 from falcon.core.clock import IST, now
 from falcon.core.config import CONFIG_DIR, database_url
@@ -27,6 +28,7 @@ from falcon.core.db import (
     CandleRow,
     ChainSnapshot,
     ModelRow,
+    PastBarsRow,
     UniverseMember,
     create_all,
     make_engine,
@@ -36,6 +38,7 @@ from falcon.core.registry import engines
 from falcon.core.safety import assert_paper_only
 from falcon.data.config import load as load_data_config
 from falcon.data.market import DbMarketData
+from falcon.data.past import PastBars
 from falcon.data.sessions import at
 from falcon.strikes import SELECTOR
 from falcon.traps import DETECTOR
@@ -47,9 +50,10 @@ PACKAGE = Path(__file__).parents[1]
 def open_market(engine: Engine, cfg: BacktestConfig, assume_universe: bool):
     stored = StoredUniverse(engine)
     universe = AssumedUniverse(stored, engine) if assume_universe else stored
-    base = DbMarketData(engine, load_data_config())
+    past = PastBars(engine)
+    base = DbMarketData(engine, load_data_config(), past)
     rebuilt = RebuiltMarket(
-        base, universe, engine, cfg.assumed_spread_pct, cfg.max_quote_age_minutes
+        base, universe, engine, cfg.assumed_spread_pct, cfg.max_quote_age_minutes, past
     )
     return GuardedMarket(rebuilt), universe
 
@@ -67,6 +71,8 @@ def fingerprint(engine: Engine, last: date, *parts: object) -> str:
                 select(func.count(), func.max(table.received_ts)).where(table.data_ts <= end)
             ).one()
             digest.update(repr(tuple(row)).encode())
+        loaded = select(func.count(), func.max(PastBarsRow.received_ts))
+        digest.update(repr(tuple(session.execute(loaded).one())).encode())
         # The AI engine answers with the approved models, so another model is another result.
         approved = select(ModelRow.id).where(ModelRow.approved_at.is_not(None))
         digest.update(repr(sorted(session.scalars(approved))).encode())
@@ -93,9 +99,13 @@ def stored_setups(
     calendar = trading_days(market, list(probe.values()), first, today)
     wanted = [d for d in calendar if d <= last]
     days = [d for d in wanted if universe.stocks(d)]
+    listed = len(days)
+    days = without_unfinished(engine, days, symbols)
     engine.dispose()
-    if len(days) < len(wanted):
-        report(f"{len(wanted) - len(days)} days left out: no stock list was stored for them.")
+    if listed < len(wanted):
+        report(f"{len(wanted) - listed} days left out: no stock list was stored for them.")
+    if len(days) < listed:
+        report(f"{listed - len(days)} days left out: their option prices are not all loaded yet.")
     if not days:
         return [], []
     setups = collect(

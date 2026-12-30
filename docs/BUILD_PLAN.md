@@ -101,7 +101,7 @@ H, I and J can run in parallel. L can start on `FakeMarket` beside them. K comes
 | Needed | For | When |
 |---|---|---|
 | **Upstox Analytics Token**: free, valid for one year, read only and unable to place orders. Upstox Developer Apps page, Analytics tab. Kept in `.env`, never in chat or git. | A, B on real data | Before G is accepted. A to F can be built without it. |
-| **Upstox Plus** (optional): needed for expired option contracts, which go back up to six months. Without it, option backtests use contracts that are still listed, and data collected from now on. | I | Release 2 |
+| **Upstox Plus** (optional): needed for expired option contracts. Its documentation says up to six months back, but on 30 December 2026 it gave expiries since 31 October 2024, with the Analytics Token. Without it, option backtests use contracts that are still listed, and data collected from now on. | I | Release 2 |
 | **Paper capital and risk limits**: the document names these controls but gives no numbers. Capital, risk per trade, maximum daily loss, maximum open positions. | M, N | Release 3 |
 | **Minimum score for a BUY**: not in the document either. Until backtests support a value, the engine gives WATCH at most. | L | After I |
 | **Telegram bot token and chat id** | R | Release 4 |
