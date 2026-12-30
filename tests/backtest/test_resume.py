@@ -14,15 +14,22 @@ from falcon.backtest import runner
 
 DAYS = weekdays(date(2026, 10, 5), date(2026, 10, 14))
 SCRIPT = """
+import multiprocessing
 import sys
 from datetime import date
 from pathlib import Path
 from falcon.backtest import runner
 
+
+def say(text):
+    pids = [str(worker.pid) for worker in multiprocessing.active_children()]
+    print(text, *pids, sep="|", flush=True)
+
+
 if __name__ == "__main__":
     days = [date.fromisoformat(d) for d in sys.argv[3:]]
     runner.collect(sys.argv[1], days, days, Path(sys.argv[2]), symbols=None,
-                   assume_universe=False, workers=2, report=lambda s: print(s, flush=True))
+                   assume_universe=False, workers=2, report=say)
 """
 
 
@@ -62,17 +69,6 @@ def alive(pid):
         return False
 
 
-def workers_of(pid):
-    if sys.platform == "win32":
-        command = f"(Get-CimInstance Win32_Process -Filter 'ParentProcessId={pid}').ProcessId"
-        found = subprocess.run(
-            ["powershell", "-NoProfile", "-Command", command], capture_output=True, text=True
-        )
-        return [int(word) for word in found.stdout.split()]
-    with open(f"/proc/{pid}/task/{pid}/children") as file:
-        return [int(word) for word in file.read().split()]
-
-
 def test_a_killed_test_goes_on_where_it_was(url, tmp_path):
     """As when the window is closed or the laptop's battery runs out."""
     cache, script = tmp_path / "killed", tmp_path / "go.py"
@@ -82,13 +78,13 @@ def test_a_killed_test_goes_on_where_it_was(url, tmp_path):
         [sys.executable, str(script), url, str(cache), *map(str, DAYS)],
         stdout=subprocess.PIPE, text=True, env={**os.environ, "PYTHONPATH": root},
     )  # fmt: skip
-    line = process.stdout.readline()
-    workers = workers_of(process.pid)
+    line, *workers = process.stdout.readline().strip().split("|")
     process.kill()
     process.wait()
     process.stdout.close()
     assert line.startswith("1 of ")
-    assert workers
+    workers = [int(pid) for pid in workers]
+    assert len(workers) == 2
 
     end = time.monotonic() + 30
     while any(map(alive, workers)) and time.monotonic() < end:
