@@ -20,6 +20,7 @@ from falcon.contracts.models import (
     ContractPick,
     EquityMark,
     Evidence,
+    ExternalItem,
     Fill,
     Greeks,
     OptionChain,
@@ -42,6 +43,7 @@ from falcon.contracts.models import (
 from falcon.contracts.protocols import (
     ContractSelector,
     EvidenceEngine,
+    ExternalData,
     MarketData,
     RiskManager,
     TrapDetector,
@@ -51,8 +53,9 @@ from falcon.contracts.protocols import (
 __all__ = [
     "INITIAL_WEIGHTS", "Account", "Bias", "Candle", "Component", "Contract", "ContractPick",
     "ContractSelector", "DataStatus", "Decision", "EquityMark", "Evidence", "EvidenceEngine",
-    "Fill", "Greeks", "MarketData", "OptionChain", "OptionLeg", "OptionType", "PortfolioRisk",
-    "Position", "Probability", "Provenance", "Quote", "RiskAssessment", "RiskCheck", "RiskManager",
-    "RiskRule", "RiskState", "ScenarioResult", "ScheduledEvent", "Signal", "Stock", "Timeframe",
-    "TradePlan", "TrapDetector", "TrapFinding", "TrapKind", "TrapReport", "TrapState", "Universe",
+    "ExternalData", "ExternalItem", "Fill", "Greeks", "MarketData", "OptionChain", "OptionLeg",
+    "OptionType", "PortfolioRisk", "Position", "Probability", "Provenance", "Quote",
+    "RiskAssessment", "RiskCheck", "RiskManager", "RiskRule", "RiskState", "ScenarioResult",
+    "ScheduledEvent", "Signal", "Stock", "Timeframe", "TradePlan", "TrapDetector", "TrapFinding",
+    "TrapKind", "TrapReport", "TrapState", "Universe",
 ]  # fmt: skip

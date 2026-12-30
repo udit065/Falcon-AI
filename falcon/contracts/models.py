@@ -282,6 +282,22 @@ class Signal(Model):
         return self
 
 
+class ExternalItem(Model):
+    """One fact from outside the price feed: news, results, a corporate action, a foreign close.
+
+    `data_ts` is when it was published. Where the source does not say, it is when Falcon AI
+    first saw it, which is later and so never looks ahead.
+    """
+
+    kind: Annotated[str, Field(pattern=r"^[a-z_]{1,24}$")]
+    key: Annotated[str, Field(min_length=1, description="Names the fact within its kind")]
+    symbol: str | None = Field(default=None, description="None means the whole market")
+    disclosed: bool = Field(description="True only for a disclosed fact, never for an inference")
+    url: str | None = None
+    payload: dict[str, Any]
+    provenance: Provenance
+
+
 class ScheduledEvent(Model):
     """A dated event that can move a stock, such as results or a board meeting."""
 

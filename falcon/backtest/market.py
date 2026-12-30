@@ -18,6 +18,7 @@ from falcon.contracts import (
     Candle,
     Contract,
     DataStatus,
+    ExternalItem,
     MarketData,
     OptionChain,
     OptionLeg,
@@ -29,6 +30,7 @@ from falcon.contracts import (
 )
 from falcon.core.clock import IST, SESSION_OPEN
 from falcon.core.db import CandleRow, UniverseMember, session_factory
+from falcon.core.external import external_data
 from falcon.data.quality import freshness, quote_score
 from falcon.data.sessions import at, known_at
 from falcon.universe import StoredUniverse
@@ -68,6 +70,7 @@ class GuardedMarket:
         self._candles = _Recent(400)
         self._quotes = _Recent(20_000)
         self._chains = _Recent(400)
+        self._external = _Recent(400)
 
     def candles(
         self, instrument_key: str, timeframe: Timeframe, as_of: datetime, limit: int
@@ -115,6 +118,35 @@ class GuardedMarket:
             return found
 
         return self._chains.get((symbol, expiry, as_of, limit), read)
+
+    def external(
+        self,
+        kind: str,
+        symbol: str | None,
+        as_of: datetime,
+        since: datetime | None = None,
+        *,
+        backfilled: bool = False,
+    ) -> Sequence[ExternalItem]:
+        def read() -> tuple[ExternalItem, ...]:
+            found = tuple(
+                external_data(self._source).external(
+                    kind, symbol, as_of, since, backfilled=backfilled
+                )
+            )
+            for item in found:
+                _check(item.provenance, as_of)
+                if not backfilled and item.provenance.received_ts > as_of:
+                    raise LookAheadError(f"{kind}: an item that arrived after {as_of}")
+            return found
+
+        return self._external.get((kind, symbol, as_of, since, backfilled), read)
+
+    def external_checked(self, kind: str, symbol: str | None, as_of: datetime) -> datetime | None:
+        found = external_data(self._source).external_checked(kind, symbol, as_of)
+        if found is not None and found > as_of:
+            raise LookAheadError(f"{kind}: a look-up from after {as_of}")
+        return found
 
 
 def _check(origin: Provenance, as_of: datetime) -> None:
@@ -184,6 +216,14 @@ class RebuiltMarket:
         moments = [opening + step * i for i in range(max(1, count - limit + 1), count + 1)]
         chains = (self._rebuild(symbol, expiry, moment) for moment in moments)
         return tuple(c for c in chains if c is not None)
+
+    def external(self, kind, symbol, as_of, since=None, *, backfilled=False):
+        return external_data(self._base).external(
+            kind, symbol, as_of, since, backfilled=backfilled
+        )
+
+    def external_checked(self, kind, symbol, as_of):
+        return external_data(self._base).external_checked(kind, symbol, as_of)
 
     def _listed(self, symbol: str, day: date) -> dict[str, Contract]:
         def read() -> dict[str, Contract]:

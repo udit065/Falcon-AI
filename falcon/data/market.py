@@ -8,11 +8,20 @@ from datetime import date, datetime, timedelta
 
 from sqlalchemy import Engine, select
 
-from falcon.contracts import Candle, DataStatus, OptionChain, Provenance, Quote, Timeframe
+from falcon.contracts import (
+    Candle,
+    DataStatus,
+    ExternalItem,
+    OptionChain,
+    Provenance,
+    Quote,
+    Timeframe,
+)
 from falcon.core.clock import IST, SESSION_CLOSE, SESSION_OPEN, bar_close
 from falcon.core.db import CandleRow, ChainSnapshot, QuoteRow, session_factory
 from falcon.core.db import Contract as ContractRow
 from falcon.data.config import DataConfig
+from falcon.data.external import last_lookup, read_items
 from falcon.data.quality import freshness, worst
 from falcon.data.sessions import FIVE_MINUTES, at, last_trade_time
 from falcon.data.store import score_chain, score_quote, unpack_leg
@@ -22,7 +31,7 @@ _PER_DAY = {Timeframe.M15: 25, Timeframe.H1: 7, Timeframe.H4: 2}
 
 
 class DbMarketData:
-    """Follows `falcon.contracts.MarketData`.
+    """Follows `falcon.contracts.MarketData` and `ExternalData`.
 
     15-minute, 1-hour and 4-hour bars are built from the stored 5-minute bars, so the
     timeframes can never disagree with each other.
@@ -223,6 +232,22 @@ class DbMarketData:
                 .limit(limit)
             ).all()
         return tuple(_chain(row) for row in reversed(rows))
+
+    # News, results and events
+
+    def external(
+        self,
+        kind: str,
+        symbol: str | None,
+        as_of: datetime,
+        since: datetime | None = None,
+        *,
+        backfilled: bool = False,
+    ) -> Sequence[ExternalItem]:
+        return read_items(self._sessions, kind, symbol, as_of, since, backfilled)
+
+    def external_checked(self, kind: str, symbol: str | None, as_of: datetime) -> datetime | None:
+        return last_lookup(self._sessions, kind, symbol, as_of)
 
 
 def _chain(row: ChainSnapshot) -> OptionChain:

@@ -13,6 +13,7 @@ from falcon.contracts.models import (
     Contract,
     ContractPick,
     Evidence,
+    ExternalItem,
     OptionChain,
     OptionLeg,
     PortfolioRisk,
@@ -50,6 +51,37 @@ class MarketData(Protocol):
         self, symbol: str, expiry: date, as_of: datetime, limit: int
     ) -> Sequence[OptionChain]:
         """Oldest first."""
+        ...
+
+
+@runtime_checkable
+class ExternalData(Protocol):
+    """What was known at `as_of` from outside the price feed.
+
+    The market data object that engines receive follows this too. Read it through
+    `falcon.core.external.external_data`, which also covers a source that does not.
+    """
+
+    def external(
+        self,
+        kind: str,
+        symbol: str | None,
+        as_of: datetime,
+        since: datetime | None = None,
+        *,
+        backfilled: bool = False,
+    ) -> Sequence[ExternalItem]:
+        """Oldest first, the newest version of each key, without withdrawn ones. `symbol` None
+        gives the items of the whole market, not those of every stock.
+
+        An item counts from when it was both published and received. `backfilled` looks at the
+        publication alone, as candles do: only for history that is loaded later and not revised.
+        """
+        ...
+
+    def external_checked(self, kind: str, symbol: str | None, as_of: datetime) -> datetime | None:
+        """When this kind was last looked up successfully. None means that nobody looked, so
+        that no items is not mistaken for no news."""
         ...
 
 
