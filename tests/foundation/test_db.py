@@ -5,7 +5,15 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, StatementError
 
 from falcon.core.clock import IST
-from falcon.core.db import FillRow, PositionRow, SignalRow, create_all, make_engine, session_factory
+from falcon.core.db import (
+    EntryRow,
+    FillRow,
+    PositionRow,
+    SignalRow,
+    create_all,
+    make_engine,
+    session_factory,
+)
 
 NOW = datetime(2026, 12, 24, 10, 0, tzinfo=IST)
 
@@ -94,5 +102,13 @@ def test_fills_belong_to_a_position(session):
             at=NOW,
         )  # fmt: skip
     )
+    with pytest.raises(IntegrityError):
+        session.commit()
+
+
+def test_each_signal_has_one_known_entry_outcome(session):
+    session.add(EntryRow(signal_id="s1", at=NOW, outcome="WAITING", reason="no price", payload={}))
+    session.commit()
+    session.add(EntryRow(signal_id="s1", at=NOW, outcome="OPENED", reason="filled", payload={}))
     with pytest.raises(IntegrityError):
         session.commit()
