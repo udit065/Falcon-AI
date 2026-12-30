@@ -31,6 +31,7 @@ from falcon.contracts import (
 from falcon.core.clock import IST, SESSION_OPEN
 from falcon.core.db import CandleRow, UniverseMember, session_factory
 from falcon.core.external import external_data
+from falcon.data.past import PastBars
 from falcon.data.quality import freshness, quote_score
 from falcon.data.sessions import at, known_at
 from falcon.universe import StoredUniverse
@@ -176,8 +177,10 @@ class RebuiltMarket:
         engine: Engine,
         spread_pct: float,
         max_age_minutes: float,
+        past: PastBars | None = None,
     ) -> None:
         self._base = base
+        self._past = past
         self._universe = universe
         self._sessions = session_factory(engine)
         self._half = spread_pct / 200
@@ -283,7 +286,19 @@ class RebuiltMarket:
                         & (CandleRow.start == newest.c.start),
                     ).where(five)
                 ).all()  # fmt: skip
-            return bars, {key: oi for key, oi in before}
+            last_oi = {key: oi for key, oi in before}
+            for key in keys if self._past is not None else ():
+                packed = self._past.between(
+                    key, Timeframe.M5, first - timedelta(days=7), first + timedelta(hours=12)
+                )
+                today = {r.start: r for r in packed if r.start >= first}
+                if today:
+                    today |= {r.start: r for r in bars.get(key, ())}
+                    bars[key] = [today[start] for start in sorted(today)]
+                earlier = [r for r in packed if r.start < first]
+                if earlier and key not in last_oi:
+                    last_oi[key] = earlier[-1].oi
+            return bars, last_oi
 
         return self._days.get((symbol, expiry, day), read)
 

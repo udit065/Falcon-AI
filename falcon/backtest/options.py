@@ -1,7 +1,7 @@
 """Loads price history of the options that are listed today, so that past weeks can be tested.
 
 Upstox gives history of a listed contract with the free token. Expired contracts need its
-Plus plan and go back about six months, so they are not loaded here.
+Plus plan: see falcon/backtest/past.py.
 """
 
 from __future__ import annotations

@@ -22,6 +22,7 @@ from falcon.core.db import CandleRow, ChainSnapshot, QuoteRow, session_factory
 from falcon.core.db import Contract as ContractRow
 from falcon.data.config import DataConfig
 from falcon.data.external import last_lookup, read_items
+from falcon.data.past import PastBars
 from falcon.data.quality import freshness, worst
 from falcon.data.sessions import FIVE_MINUTES, at, last_trade_time
 from falcon.data.store import score_chain, score_quote, unpack_leg
@@ -37,7 +38,11 @@ class DbMarketData:
     timeframes can never disagree with each other.
     """
 
-    def __init__(self, engine: Engine, config: DataConfig | None = None) -> None:
+    def __init__(
+        self, engine: Engine, config: DataConfig | None = None, past: PastBars | None = None
+    ) -> None:
+        """`past` adds the packed bars of old contracts, which only backtests need."""
+        self._past = past
         self._sessions = session_factory(engine)
         self._config = config or DataConfig()
 
@@ -79,6 +84,10 @@ class DbMarketData:
                 .order_by(CandleRow.start.desc())
                 .limit(need + extra)
             ).all()
+        if self._past is not None and key.startswith("NSE_FO|"):
+            packed = self._past.before(key, timeframe, as_of, need + extra)
+            both = {r.start: r for r in (*packed, *rows)}  # A bar stored by itself wins.
+            rows = [both[start] for start in sorted(both, reverse=True)[: need + extra]]
         rows = [r for r in reversed(rows) if r.start.astimezone(IST).time() < SESSION_CLOSE]
         return rows
 

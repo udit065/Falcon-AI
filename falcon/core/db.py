@@ -18,6 +18,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     String,
     TypeDecorator,
     UniqueConstraint,
@@ -100,6 +101,43 @@ class CandleRow(Provenanced, Base):
     close: Mapped[float]
     volume: Mapped[float]
     oi: Mapped[float | None]
+
+
+class PastBarsRow(Base):
+    """All past bars of one option or future in one packed value (falcon/data/past.py).
+
+    Years of 5-minute option bars would need tens of gigabytes as `candle` rows. A row
+    without data is a contract that never traded, or that Upstox refused (`problem`).
+    """
+
+    __tablename__ = "past_bars"
+    instrument_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    timeframe: Mapped[str] = mapped_column(String(4), primary_key=True)
+    bars: Mapped[int]
+    data: Mapped[bytes | None] = mapped_column(LargeBinary)
+    problem: Mapped[str | None]
+    received_ts: Mapped[datetime]
+
+
+class PastStockRow(Base):
+    """The past expiries of one share, as answered by Upstox. An empty list: never in F&O."""
+
+    __tablename__ = "past_stock"
+    instrument_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    symbol: Mapped[str] = mapped_column(String(32))
+    expiries: Mapped[list]
+    received_ts: Mapped[datetime]
+
+
+class PastExpiryRow(Base):
+    """One expiry of one stock: whether its option prices have all been loaded."""
+
+    __tablename__ = "past_expiry"
+    symbol: Mapped[str] = mapped_column(String(32), primary_key=True)
+    expiry: Mapped[date] = mapped_column(Date, primary_key=True)
+    done_at: Mapped[datetime | None]
+    # What was loaded, and how prices were rescaled after a split or bonus.
+    detail: Mapped[dict]
 
 
 class QuoteRow(Provenanced, Base):
