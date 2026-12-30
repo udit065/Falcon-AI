@@ -1,0 +1,206 @@
+# Module 14, news. The requirement document gives the classes (sentiment, impact, duration,
+# reliability) but no rules for them: everything marked provisional is a starting value that has
+# not been tested on real data.
+#
+# News text is untrusted. It is only compared with the word lists below: it is never run,
+# never followed as an instruction and never sent to a model.
+#
+# In a word list, "*" ends a word freely ("tariff*"), ".." allows up to five words between, and
+# "(a|b)" is either. Words in capitals match only in capitals, so that "US" is not "us".
+
+lookback_days: 7                # Upstox keeps seven days
+refresh_minutes: 60             # provisional: how often `falcon.news run` looks
+max_check_age_minutes: 120      # provisional: an older look-up makes the answer STALE
+same_story: 0.5                 # provisional: share of words two headlines have in common
+same_story_hours: 48            # provisional: a repeat within this time is the same story
+round_up_from: 4                # provisional: an article listed for this many stocks is a round-up
+round_up_factor: 0.3            # provisional
+
+# Verified means an official source, or the same story from this many of the outlets below.
+official: [federalreserve.gov, treasury.gov, ecb.europa.eu, ustr.gov, state.gov, whitehouse.gov,
+           rbi.org.in, sebi.gov.in, pib.gov.in, mea.gov.in, commerce.gov.in, nseindia.com,
+           bseindia.com, opec.org, un.org, wto.org]
+trusted: [reuters.com, apnews.com, bloomberg.com, bbc.com, bbc.co.uk, cnbc.com, ft.com, wsj.com,
+          aljazeera.com, theguardian.com, nikkei.com, thehindu.com, thehindubusinessline.com,
+          indianexpress.com, livemint.com, business-standard.com, moneycontrol.com, ndtv.com,
+          hindustantimes.com, economictimes.indiatimes.com, timesofindia.indiatimes.com,
+          financialexpress.com, upstox.com]
+verified_outlets: 2             # provisional
+raise_impact_outlets: 5         # provisional: this many trusted outlets raise the impact one step
+unverified_factor: 0.5          # provisional; unverified news also never counts above MEDIUM
+
+impact_weight: {LOW: 0.10, MEDIUM: 0.30, HIGH: 0.60, CRITICAL: 1.0}     # provisional
+immediate_hours: 2              # provisional: IMMEDIATE news counts this long in trading hours
+multi_session_days: 3           # provisional: MULTI-SESSION news counts for this many sessions
+end_weight: 0.4                 # provisional: weight at the end of its time, from 1 at the start
+neutral_below: 0.12             # provisional
+conflict_from: 0.2              # provisional: good and bad news both this strong disagree
+
+# Words for every topic. A headline with both kinds, a question or a denial is NEUTRAL.
+worse: [escalat*, attack*, strike*, struck, invad*, invasion, retaliat*, threaten*, impos*, hike*,
+        raise*, ban, bans, banned, block*, halt*, suspend*, disrupt*, collaps*, fail*, tighten*,
+        expand*, widen*, worsen*, seiz*, shut*, tension*, expel*, sever*,
+        "clos* .. (strait|route*|border*|canal|port*|airspace)"]
+better: [ceasefire, truce, peace, de-escalat*, deescalat*, eas*, lift*, remov*, roll* back, resum*,
+         reopen*, restor*, exempt*, waive*, agree*, deal, pact, breakthrough, withdraw*, cut*,
+         pause*, delay*, relax*]
+denial: ["no", not, never, denies, denied, deny, unlikely, "rules out", rejects, without, "calls off",
+         "breaks down", "collapse of", despite, violat*]
+unsure: [may, might, could, considers, considering, mulls, plans, proposes, proposed, talks,
+         threatens, threatened, warns, expected, likely, reportedly, sources, rumour*, rumor*]
+critical: [nuclear, "world war", "strait of hormuz .. clos*", "clos* .. strait of hormuz",
+           "declar* war", "full-scale invasion"]
+
+# `words` must match, and every list in `also` too. `usual` is the direction of a headline with
+# none of the words above. `effect` is what a WORSE turn does to the stocks: minus hurts, plus
+# helps; a better turn does the opposite. Common economic reasoning, so provisional.
+topics:
+  shipping:
+    label: Shipping route disruption
+    words: ["red sea", "suez canal", "panama canal", "strait of hormuz", "bab el-mandeb",
+            "shipping route*", "shipping lane*", "container ship*", "oil tanker*", freight rate*]
+    usual: WORSE
+    impact: MEDIUM
+    duration: MULTI_SESSION
+    effect:
+      market: -0.3
+      sectors: {auto: -0.5, chemicals: -0.5, transport: -0.6, oil_gas: -0.4}
+      stocks: {ONGC: 0.4, OIL: 0.4}
+  middle_east:
+    label: Middle East
+    words: ["middle east", iran*, israel*, gaza, hezbollah, houthi*, lebanon, yemen, "persian gulf"]
+    usual: NEUTRAL
+    impact: MEDIUM
+    duration: MULTI_SESSION
+    effect: &war_effect
+      market: -0.5
+      sectors: {defence: 0.6, transport: -0.7, metals: -0.3, pharma: -0.2, fmcg: -0.2, oil_gas: -0.6}
+      stocks: {ONGC: 0.7, OIL: 0.7, ASIANPAINT: -0.8, INDIGO: -0.9}
+  us_china:
+    label: US and China
+    words: [china, chinese, beijing]
+    also: [["u.s.", US, "united states", america*, washington, trump]]
+    usual: NEUTRAL
+    impact: MEDIUM
+    duration: MULTI_SESSION
+    effect: {market: -0.4, sectors: {metals: -0.7, it: -0.4, auto: -0.5}}
+  sanctions:
+    label: Sanctions
+    words: [sanction*]
+    usual: WORSE
+    impact: MEDIUM
+    duration: MULTI_SESSION
+    effect: {market: -0.3, sectors: {oil_gas: -0.6}, stocks: {ONGC: 0.4, OIL: 0.4}}
+  tariffs:
+    label: Tariffs
+    words: [tariff*, "import dut*", "customs dut*"]
+    also: [[india*, "u.s.", US, "united states", trump, washington, china, global, steel, pharma*]]
+    usual: WORSE
+    impact: MEDIUM
+    duration: MULTI_SESSION
+    effect: {market: -0.4, sectors: {it: -0.4, pharma: -0.6, auto: -0.6, metals: -0.6, chemicals: -0.5}}
+  trade_restrictions:
+    label: Trade restrictions
+    words: ["export ban*", "export curb*", "export control*", "import ban*", "import curb*",
+            "trade restriction*", "trade war", "export restriction*"]
+    usual: WORSE
+    impact: MEDIUM
+    duration: MULTI_SESSION
+    effect: {market: -0.4, sectors: {metals: -0.5, auto: -0.5, capital_goods: -0.4, pharma: -0.4}}
+  crude_oil:
+    label: Crude oil shock
+    words: ["crude oil", "oil price*", brent, "opec*", "oil supply", "oil output"]
+    worse: [surge*, soar*, jump*, spike*, rall*, climb*, "output cut*", "cut* .. output",
+            "cut* .. production", "production cut*", "supply cut*", disrupt*, rise*]
+    better: [plunge*, slump*, tumble*, fall*, drop*, slide*, "raise* .. output", "raise* .. production",
+             "output hike*", "boost* .. output", glut]
+    usual: NEUTRAL
+    impact: MEDIUM
+    duration: INTRADAY
+    effect:
+      market: -0.3
+      sectors: {oil_gas: -0.7, chemicals: -0.5, cement: -0.4, transport: -0.5, auto: -0.3}
+      stocks: {ONGC: 0.8, OIL: 0.8, ASIANPAINT: -0.7, INDIGO: -0.9}
+  commodities:
+    label: Commodity disruption
+    words: ["natural gas", lng, copper, aluminium, aluminum, "iron ore", "coking coal", "rare earth*",
+            wheat, "palm oil", fertiliser*, fertilizer*, semiconductor*]
+    also: [[shortage*, disrupt*, "supply cut*", halt*, "mine clos*", curb*, eas*, resum*]]
+    usual: WORSE
+    impact: MEDIUM
+    duration: MULTI_SESSION
+    effect: {market: -0.2, sectors: {auto: -0.5, consumer_durables: -0.5, capital_goods: -0.4}}
+  supply_chain:
+    label: Supply chain disruption
+    words: ["supply chain*", "port strike*", "dock worker*", "chip shortage*"]
+    usual: WORSE
+    impact: MEDIUM
+    duration: MULTI_SESSION
+    effect: {market: -0.3, sectors: {auto: -0.6, consumer_durables: -0.5, pharma: -0.3}}
+  military_conflict:
+    label: War and military conflict
+    words: [missile*, airstrike*, "air strike*", troops, "drone attack*", "military strike*", warship*,
+            "armed conflict", "border clash*", invasion, "declar* war", ukraine, "line of control",
+            "world war", "nuclear .. weapon*"]
+    usual: WORSE
+    impact: MEDIUM
+    duration: MULTI_SESSION
+    effect: *war_effect
+  central_bank:
+    label: Central bank decision
+    words: ["federal reserve", "fomc", "fed .. rate*", "rbi .. rate*", "repo rate", "reserve bank of india",
+            "european central bank", "bank of japan", "rate decision"]
+    worse: [hike*, raise*, hawkish, tighten*]
+    better: [cut, cuts, lower*, dovish, eas*]
+    usual: NEUTRAL
+    impact: MEDIUM
+    duration: INTRADAY
+    effect:
+      market: -0.4
+      sectors: {private_banks: -0.6, psu_banks: -0.6, financial_services: -0.7, realty: -0.8, auto: -0.5}
+  diplomacy:
+    label: Diplomacy
+    words: [diplomat*, "foreign minister*", summit, "peace talk*", ambassador*, "bilateral talk*",
+            "trade deal", "trade pact", "free trade agreement"]
+    also: [[india*, "u.s.", US, china, russia*, pakistan*, "european union", EU, trump]]
+    usual: NEUTRAL
+    impact: LOW
+    duration: INTRADAY
+    effect: {market: -0.4}
+
+# Company headlines. A price move ("shares jump 5%") is not news, so such words are not here.
+company:
+  positive:
+    HIGH: ["wins .. order*", "bags .. order*", "order win*", "secures .. order*", "secures .. contract*",
+           "profit* .. (surge|jump|soar|double)*", "beats .. estimate*", "usfda .. approv*",
+           "approv* .. usfda"]
+    MEDIUM: ["profit* .. (rise|grow|climb|up)*", "revenue .. (rise|grow|jump|surge)*", upgrade*,
+             buyback*, "raises .. guidance", "receives .. order*", "gets .. order*", "gets .. approval*",
+             "receives .. approval*", "rating .. raised"]
+    LOW: ["expand* .. capacity", partnership, "launch*", "signs .. mou"]
+  negative:
+    HIGH: [fraud*, insolvency, bankrupt*, "default* .. (debt|payment|loan|bond)*", raid*, "forensic audit",
+           "auditor .. resign*", "license .. cancel*", "licence .. cancel*", "order .. cancel*",
+           "misses .. estimate*", "profit* .. (plunge|slump|tumble|crash)*", arrest*, "import alert"]
+    MEDIUM: [probe*, investigat*, penalt*, fined, "show cause", "show-cause", downgrade*, recall*,
+             "profit* .. (fall|drop|decline|slip|down)*", "loss .. widen*", "cuts .. guidance",
+             "tax demand", "gst demand", "cyber attack*", cyberattack*, "ceo .. (resign|quit)*",
+             "plant .. (fire|shut)*", "stake sale", "rating .. cut", lawsuit*]
+    LOW: ["delay*", "strike*", "warning letter"]
+
+# Upstox: 30 stocks a request.
+upstox_page_size: 100
+upstox_max_pages: 20            # more than this is reported and not stored as complete
+
+# GDELT watches news sites worldwide (gdeltproject.org). It asks for five seconds between requests.
+gdelt_seconds_between: 6
+gdelt_timespan: 12h
+gdelt_records: 250
+gdelt_queries:
+  - (war OR missile OR airstrike OR ceasefire OR invasion)
+  - (iran OR israel OR houthi OR "red sea" OR "strait of hormuz")
+  - (sanctions OR tariffs OR "trade war" OR "export ban" OR "export controls")
+  - (opec OR "crude oil" OR "oil prices" OR brent)
+  - ("supply chain" OR "rare earth" OR "natural gas" OR "chip shortage" OR "port strike")
+  - (india OR china) (tariff OR "trade deal" OR sanctions OR border)
+request_timeout_seconds: 30
