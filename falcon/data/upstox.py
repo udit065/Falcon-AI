@@ -1,6 +1,6 @@
 """Read-only Upstox client. The only place that knows the Upstox address.
 
-Every request goes through `_get`, which applies the safety check, the rate limits and
+Every request goes through `_fetch`, which applies the safety check, the rate limits and
 the retry rules. The token is only ever in the request header, never in an error or a log.
 """
 
@@ -107,7 +107,23 @@ class UpstoxClient:
     def close(self) -> None:
         self._http.close()
 
+    def get(self, path: str, params: Mapping[str, str] | None = None) -> Any:
+        """The `data` of any allowed read-only path, with the checks and limits of all others."""
+        return self._get(path, params)
+
+    def get_page(
+        self, path: str, params: Mapping[str, str] | None = None
+    ) -> tuple[Any, dict[str, Any]]:
+        """`data` and the page information of a paged answer, which is empty if there is none."""
+        body = self._fetch(path, params)
+        metadata = body.get("metadata")
+        page = metadata.get("page") if isinstance(metadata, dict) else None
+        return body["data"], page if isinstance(page, dict) else {}
+
     def _get(self, path: str, params: Mapping[str, str] | None = None) -> Any:
+        return self._fetch(path, params)["data"]
+
+    def _fetch(self, path: str, params: Mapping[str, str] | None) -> dict[str, Any]:
         assert_read_only_request("GET", path)
         problem = ""
         for attempt in range(self._config.request_attempts):
@@ -128,7 +144,7 @@ class UpstoxClient:
                 except ValueError:
                     body = None
                 if isinstance(body, dict) and body.get("status") == "success" and "data" in body:
-                    return body["data"]
+                    return body
                 problem = "unreadable answer"
             else:
                 problem = f"HTTP {response.status_code}"

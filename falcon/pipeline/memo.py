@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from falcon.core.external import external_data
+
 
 class Memo:
     """Remembers what the market data or universe behind it answered.
@@ -45,6 +47,20 @@ class Memo:
 
     def chain_history(self, symbol, expiry, as_of, limit):
         return self._ask("chain_history", symbol, expiry, as_of, limit)
+
+    def external(self, kind, symbol, as_of, since=None, *, backfilled=False):
+        key = ("external", kind, symbol, as_of, since, backfilled)
+        if key not in self._known:
+            self._known[key] = external_data(self._source).external(
+                kind, symbol, as_of, since, backfilled=backfilled
+            )
+        return self._known[key]
+
+    def external_checked(self, kind, symbol, as_of):
+        key = ("external_checked", kind, symbol, as_of)
+        if key not in self._known:
+            self._known[key] = external_data(self._source).external_checked(kind, symbol, as_of)
+        return self._known[key]
 
     def stocks(self, on):
         return self._ask("stocks", on)

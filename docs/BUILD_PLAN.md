@@ -25,6 +25,7 @@ flowchart LR
 - **Evidence engines** each expose `ENGINE` in their package's `__init__.py`. `falcon.core.registry` finds them, so no shared file is edited.
 - **`as_of` everywhere.** `MarketData` returns only what was known at that time, and only closed candles. Live runs and backtests use the same engines.
 - **Missing data is UNKNOWN.** `Evidence` refuses a strength without valid data. Unknown components add 0 to the score, and `coverage` shows how much of the 100 points had data. Never rescale the score to hide a gap.
+- **External items.** News, results, events and foreign closes are rows in `external_event`, written by `falcon.data.external.ExternalStore`. Engines read them with `external_data(data).external(kind, symbol, as_of)`. `external_checked` says when somebody last looked, so that "nothing found" and "nobody looked" stay different. Kinds: `results`, `corporate_action`, `announcement` (P); `news`, `world_news`, `macro`, `global_close` (Q).
 - **One signal.** Dashboard, Telegram and paper trading all read the same stored `Signal`.
 
 ### Technology choices
