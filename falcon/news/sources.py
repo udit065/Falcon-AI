@@ -2,8 +2,8 @@
 
 - Company news comes from Upstox, asked for by stock. The other categories of that address read
   the account's positions and holdings, so they are not used.
-- World news comes from GDELT, which lists articles of news sites worldwide, and from the US
-  Federal Reserve's own press releases.
+- World news comes from the files of GDELT, which lists articles of news sites worldwide, and from
+  the US Federal Reserve's own press releases.
 """
 
 from __future__ import annotations
@@ -11,8 +11,8 @@ from __future__ import annotations
 import hashlib
 import json
 from collections import Counter
-from collections.abc import Mapping
-from datetime import UTC, datetime
+from collections.abc import Iterator, Mapping
+from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from typing import Any, Protocol
 from urllib.parse import urlsplit
@@ -20,15 +20,16 @@ from urllib.parse import urlsplit
 from falcon.contracts import ExternalItem, Provenance
 from falcon.global_markets.web import PublicWeb, WebError, parse_xml
 from falcon.news.config import NewsConfig
-from falcon.news.stories import host_of, views_of
-from falcon.news.words import MAX_SUMMARY, clean, untokenized
+from falcon.news.stories import host_of, outlet, views_of
+from falcon.news.words import MAX_SUMMARY, clean
 
 COMPANY_NEWS = "news"
 WORLD_NEWS = "world_news"
 STOCKS_A_REQUEST = 30
 
 _UPSTOX = "/v2/news"
-_GDELT = "https://api.gdeltproject.org/api/v2/doc/doc"
+_GDELT = "https://data.gdeltproject.org/gdeltv3/gal"
+_QUARTER = timedelta(minutes=15)
 _FED = "https://www.federalreserve.gov/feeds/press_monetary.xml"
 _MAX_URL = 1000
 
@@ -134,47 +135,93 @@ def with_shares(news: Mapping[str, list[ExternalItem]]) -> dict[str, list[Extern
 # World news
 
 
-def gdelt(web: PublicWeb, config: NewsConfig, received: datetime) -> list[ExternalItem]:
-    """Articles that fit a topic. All searches must succeed, or the look-up was incomplete."""
+def gdelt(
+    web: PublicWeb, config: NewsConfig, received: datetime, last: datetime | None = None
+) -> list[ExternalItem]:
+    """World headlines of the listed sites since the `last` look-up, at most `gdelt_hours` back.
+
+    GDELT publishes the articles it found as one file a minute, a few files each quarter of an
+    hour. Only listed sites are kept: their number stays readable and their source is known.
+    """
+    end = _quarter(received - timedelta(minutes=config.gdelt_wait_minutes))
+    start = received - timedelta(hours=config.gdelt_hours)
+    if last is not None:
+        # Two quarters again, for files that came late.
+        start = max(start, last - timedelta(minutes=config.gdelt_wait_minutes + 45))
+    quarter, missing = _quarter(start), 0
     out: dict[str, ExternalItem] = {}
-    for query in config.gdelt_queries:
-        text = web.text(
-            _GDELT,
-            {
-                "query": f"{query} sourcelang:english", "mode": "artlist", "format": "json",
-                "timespan": config.gdelt_timespan, "maxrecords": str(config.gdelt_records),
-                "sort": "hybridrel",
-            },
-            every=config.gdelt_seconds_between,
-        )  # fmt: skip
-        try:
-            # GDELT leaves some control characters in its texts, and reports errors as plain text.
-            body = json.loads(text, strict=False)
-        except ValueError as error:
-            raise WebError(f"GDELT did not send JSON: {clean(text, 100)}") from error
-        articles = body.get("articles", []) if isinstance(body, dict) else None
-        if not isinstance(articles, list):
-            raise WebError("GDELT sent an unexpected shape.")
-        for article in articles:
-            item = _gdelt_item(article, config, received)
-            if item is not None:
+    while quarter <= end:
+        files = _gdelt_files(web, quarter)
+        missing += not files
+        for lines in files:
+            for item in _gdelt_items(lines, config, received):
                 known = out.get(item.key)
                 if known is None or item.provenance.data_ts < known.provenance.data_ts:
                     out[item.key] = item
+        quarter += _QUARTER
+    if missing > config.gdelt_missing_quarters:
+        raise WebError(f"GDELT has no files for {missing} quarters of an hour.")
     return list(out.values())
 
 
-def _gdelt_item(article: Any, config: NewsConfig, received: datetime) -> ExternalItem | None:
-    if not isinstance(article, dict):
+def _quarter(moment: datetime) -> datetime:
+    utc = moment.astimezone(UTC)
+    return utc.replace(minute=utc.minute // 15 * 15, second=0, microsecond=0)
+
+
+def _gdelt_files(web: PublicWeb, quarter: datetime) -> list[tuple[datetime, str]]:
+    """The files come in the first minutes; the others are tried only when those have none."""
+    for minutes in (range(1, 4), (0, *range(4, 15))):
+        found = []
+        for minute in minutes:
+            at = quarter + timedelta(minutes=minute)
+            text = web.unpacked(f"{_GDELT}/{at:%Y%m%d%H%M}00.gal.json.gz")
+            if text is not None:
+                found.append((at, text))
+        if found:
+            return found
+    return []
+
+
+def _gdelt_items(
+    file: tuple[datetime, str], config: NewsConfig, received: datetime
+) -> Iterator[ExternalItem]:
+    seen, text = file
+    lines = [line for line in text.split("\n") if line.strip()]
+    broken = 0
+    for line in lines:
+        try:
+            # GDELT leaves some control characters in its texts.
+            article = json.loads(line, strict=False)
+        except ValueError:
+            broken += 1
+            continue
+        item = _gdelt_item(article, seen, config, received)
+        if item is not None:
+            yield item
+    if broken * 10 > len(lines):
+        raise WebError("GDELT sent a file that cannot be read.")
+
+
+def _gdelt_item(
+    article: Any, seen: datetime, config: NewsConfig, received: datetime
+) -> ExternalItem | None:
+    if not isinstance(article, dict) or article.get("lang") != "en":
         return None
-    heading, url = untokenized(clean(article.get("title"))), _link(article.get("url"))
+    url = _link(article.get("url"))
+    if url is None or outlet(host_of(url), (*config.official, *config.trusted)) is None:
+        return None
+    heading = clean(article.get("title"))
+    if not heading or not views_of(heading, config):
+        return None
     try:
-        seen = datetime.strptime(str(article.get("seendate")), "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC)
+        published = datetime.fromisoformat(str(article.get("date")))
     except ValueError:
-        return None
-    if not heading or url is None or not views_of(heading, config):
-        return None
-    return _world_item(heading, url, "gdelt", seen, received)
+        published = seen
+    if published.tzinfo is None:
+        published = seen
+    # Some sites give their local time as UTC. No article is newer than the file that lists it.
+    return _world_item(heading, url, "gdelt", min(published, seen), received)
 
 
 def _world_item(

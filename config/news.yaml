@@ -24,7 +24,9 @@ trusted: [reuters.com, apnews.com, bloomberg.com, bbc.com, bbc.co.uk, cnbc.com, 
           aljazeera.com, theguardian.com, nikkei.com, thehindu.com, thehindubusinessline.com,
           indianexpress.com, livemint.com, business-standard.com, moneycontrol.com, ndtv.com,
           hindustantimes.com, economictimes.indiatimes.com, timesofindia.indiatimes.com,
-          financialexpress.com, upstox.com]
+          financialexpress.com, upstox.com, abcnews.com, cbsnews.com, nbcnews.com, npr.org, cbc.ca,
+          dw.com, france24.com, euronews.com, abc.net.au, channelnewsasia.com, straitstimes.com,
+          japantimes.co.jp, theglobeandmail.com, newindianexpress.com]
 verified_outlets: 2             # provisional
 raise_impact_outlets: 5         # provisional: this many trusted outlets raise the impact one step
 unverified_factor: 0.5          # provisional; unverified news also never counts above MEDIUM
@@ -37,7 +39,7 @@ neutral_below: 0.12             # provisional
 conflict_from: 0.2              # provisional: good and bad news both this strong disagree
 
 # Words for every topic. A headline with both kinds, a question or a denial is NEUTRAL.
-worse: [escalat*, attack*, strike*, struck, invad*, invasion, retaliat*, threat*, "tanker* .. hit", impose*,
+worse: [escalat*, attack*, strike*, struck, bombard*, barrage, deadly, invad*, invasion, retaliat*, threat*, "tanker* .. hit", impose*,
         imposing, hike*,
         raise*, ban, bans, banned, "(block|blocks|blocked|blocking|blockade)", halt*, suspend*, disrupt*, collaps*, fail*, tighten*,
         expand*, widen*, worsen*, seiz*, "(shut|shuts|shutdown)", tension*, expel*, "(severs|severed)",
@@ -47,13 +49,15 @@ better: [ceasefire, truce, peace, de-escalat*, deescalat*, "(ease|eases|eased|ea
          reopen*, restor*, exempt*, waive*, agree*, deal, pact, breakthrough, withdraw*,
          "(cut|cuts|cutting)",
          pause*, delay*, relax*,
-         "(prisoner|prisoners|pow|pows) .. (swap|exchange)*", "(swap|exchange)* .. (prisoner|pow)*"]
+         "(end|ends|ending) .. war", "(prisoner|prisoners|pow|pows) .. (swap|exchange)*", "(swap|exchange)* .. (prisoner|pow)*"]
 denial: ["no", not, never, denies, denied, deny, unlikely, "rules out", rejects, without, "calls off",
          "breaks down", "collapse of", despite, violat*,
          impossible, desperate, "delay* .. (deal|pact|truce|ceasefire)", "missile crisis"]
 unsure: [may, might, could, considers, considering, mulls, plans, proposes, proposed, talks,
          threatens, threatened, warns, expected, likely, reportedly, sources, rumour*, rumor*]
-critical: [nuclear, "world war", "strait of hormuz .. clos*", "clos* .. strait of hormuz",
+critical: ["nuclear (war|strike|attack|test|explosion|blast)*", "nuclear plant .. (hit|attack|leak)*",
+           "(strike|attack|hit|bomb)* .. nuclear (site|plant|facilit)*",
+           "world war", "strait of hormuz .. clos*", "clos* .. strait of hormuz",
            "declar* war", "full-scale invasion"]
 
 # `words` must match, and every list in `also` too. `usual` is the direction of a headline with
@@ -74,7 +78,7 @@ topics:
       stocks: {ONGC: 0.4, OIL: 0.4}
   middle_east:
     label: Middle East
-    words: ["middle east", "west asia*", hormuz, iran*, israel*, gaza, hezbollah, houthi*, lebanon, yemen, "persian gulf"]
+    words: ["middle east", "west asia*", hormuz, iran, iranian*, israel*, gaza, hezbollah, houthi*, lebanon, yemen, "persian gulf"]
     usual: NEUTRAL
     impact: MEDIUM
     duration: MULTI_SESSION
@@ -92,7 +96,7 @@ topics:
     effect: {market: -0.4, sectors: {metals: -0.7, it: -0.4, auto: -0.5}}
   sanctions:
     label: Sanctions
-    words: [sanction*]
+    words: ["(sanction|sanctions)"]
     usual: WORSE
     impact: MEDIUM
     duration: MULTI_SESSION
@@ -204,15 +208,9 @@ company:
 upstox_page_size: 100
 upstox_max_pages: 20            # more than this is reported and not stored as complete
 
-# GDELT watches news sites worldwide (gdeltproject.org). It asks for five seconds between requests.
-gdelt_seconds_between: 6
-gdelt_timespan: 12h
-gdelt_records: 250
-gdelt_queries:
-  - (war OR missile OR airstrike OR ceasefire OR invasion)
-  - (iran OR israel OR houthi OR "red sea" OR "strait of hormuz")
-  - (sanctions OR tariffs OR "trade war" OR "export ban" OR "export controls")
-  - (opec OR "crude oil" OR "oil prices" OR brent)
-  - ("supply chain" OR "rare earth" OR "natural gas" OR "chip shortage" OR "port strike")
-  - (india OR china) (tariff OR "trade deal" OR sanctions OR border)
+# GDELT lists the articles of news sites worldwide as files, new ones every quarter of an hour
+# (gdeltproject.org). An hour is about 6 MB. Only the sites named above are kept.
+gdelt_hours: 12                 # how far back the first look-up goes, or one after a long pause
+gdelt_wait_minutes: 10          # provisional: a quarter's files are there this long after it starts
+gdelt_missing_quarters: 1       # provisional: with more quarters missing the look-up fails
 request_timeout_seconds: 30

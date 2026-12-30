@@ -175,7 +175,9 @@ def stories(items: Sequence[ExternalItem], config: NewsConfig, company: bool) ->
 def _story(members: Sequence[ExternalItem], config: NewsConfig, company: bool) -> Story | None:
     hosts = [host_of(m.url) for m in members]
     official = [outlet(h, config.official) for h in hosts]
-    known = {site for h in hosts if (site := outlet(h, config.trusted))}
+    # bbc.com and bbc.co.uk are one outlet, which cannot confirm itself.
+    names = {site.split(".")[0]: site for h in hosts if (site := outlet(h, config.trusted))}
+    known = set(names.values())
     # The best source speaks for the story: official, then a known outlet, then the first.
     best = next((m for m, o in zip(members, official, strict=True) if o), None) or next(
         (m for m, h in zip(members, hosts, strict=True) if outlet(h, config.trusted)), members[0]

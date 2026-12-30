@@ -11,7 +11,7 @@ What modules 13 and 14 read, and what each site's terms say. Terms were checked 
 | [US Bureau of Labor Statistics](https://www.bls.gov/developers/termsOfService.htm) | US consumer prices | Public API, with its notice shown |
 | [European Central Bank](https://www.ecb.europa.eu/stats/ecb_statistics/governance_and_quality_framework/html/usage_policy.en.html) | Euro deposit rate | Free reuse, source named, figures unchanged |
 | [US Federal Reserve](https://federalreserve.gov/disclaimer.htm) | Its press releases | Public domain, source named |
-| [GDELT](https://www.gdeltproject.org/about.html) | Headlines of news sites worldwide | Unlimited use, with a citation and link |
+| [GDELT](https://gdeltproject.org/about) [article list](https://blog.gdeltproject.org/announcing-the-gdelt-article-list-rss-feed/), files on data.gdeltproject.org | Headlines of the news sites listed in `config/news.yaml` | Unlimited use, with a citation and link |
 
 ## Not used
 
@@ -23,8 +23,11 @@ What modules 13 and 14 read, and what each site's terms say. Terms were checked 
 
 On 30 December 2026 from a cloud session: US Treasury yields, the New York Fed's rate range, the European Central Bank's rate and the Federal Reserve's press releases were read correctly.
 
+World news as well: twelve hours of GDELT files (about 67 MB) were read in half a minute, and one hour in five seconds. All 48 quarters of an hour had files. The files replace GDELT's search service, which refused requests from the cloud and from a home connection (HTTP 429). Only articles of the listed sites are kept, about 100 in twelve hours. The word lists still misjudge some headlines, such as opinion pieces, and most stories stay UNVERIFIED because only one listed site carries them in similar words.
+
+When world news has not been looked up, the news answer is UNKNOWN even if company news is there, because the requirement document treats missing data as UNKNOWN and forbids a guessed confirmation. The company headlines are still shown.
+
 Not yet:
 
 - **US consumer prices.** The bureau refused, because its daily allowance without a key is shared by everyone behind one internet address, and the cloud's was used up. Until it answers, US inflation is UNKNOWN. It does not affect the score.
-- **GDELT.** It often refuses or drops the connection from the cloud ("limit requests to one every 5 seconds"), probably because its limit is shared by one internet address. Three of the six searches in `config/news.yaml` (war, Iran and the Red Sea, oil) answered on 30 December 2026, and headlines that were misread were fixed. The other three, and a whole `python -m falcon.news refresh`, have not succeeded yet. One failed search leaves world news, and so the whole news answer, UNKNOWN.
 - **Upstox**, which needs the token. Check that `python -m falcon.global_markets refresh` reports new closes for all ten instruments and that they match another source for two or three days. Upstox does not document which day a foreign daily candle is stamped with; the code takes it as that market's own trading day.

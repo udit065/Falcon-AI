@@ -31,14 +31,6 @@ def clean(text: object, limit: int = MAX_HEADING) -> str:
     return plain if len(plain) <= limit else plain[: limit - 1].rstrip() + "…"
 
 
-def untokenized(title: str) -> str:
-    """GDELT puts spaces around marks: "U . S . - China talks" becomes "U.S.-China talks"."""
-    title = re.sub(r"\b([A-Z]) \. (?=[A-Z] ?\.)", r"\1.", title)
-    title = re.sub(r"\b([A-Z]\.[A-Z]) \.", r"\1.", title)
-    title = re.sub(r"\b([Dd]e) - (?=\w)", r"\1-", title)
-    return re.sub(r" ([,.;:?!%’'])", r"\1", title)
-
-
 def _word(text: str) -> str:
     free = text.endswith("*")
     return re.escape(text.rstrip("*")) + (r"\w*" if free else "")

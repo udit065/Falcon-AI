@@ -103,10 +103,9 @@ class NewsConfig(_Model):
     company: CompanyWords = CompanyWords()
     upstox_page_size: Annotated[int, Field(gt=0, le=100)] = 100
     upstox_max_pages: Annotated[int, Field(gt=0, le=100)] = 20
-    gdelt_seconds_between: Annotated[float, Field(ge=5)] = 6
-    gdelt_timespan: Annotated[str, Field(pattern=r"^\d+(min|h|d)$")] = "12h"
-    gdelt_records: Annotated[int, Field(gt=0, le=250)] = 250
-    gdelt_queries: tuple[str, ...] = ()
+    gdelt_hours: Annotated[int, Field(gt=0, le=72)] = 12
+    gdelt_wait_minutes: Annotated[int, Field(ge=0)] = 10
+    gdelt_missing_quarters: Annotated[int, Field(ge=0)] = 1
     request_timeout_seconds: Positive = 30
 
     @model_validator(mode="after")

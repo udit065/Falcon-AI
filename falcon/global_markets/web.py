@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import time
 import xml.etree.ElementTree as ET
+import zlib
 from collections.abc import Callable, Mapping
 from typing import Any
 from urllib.parse import urlsplit
@@ -17,10 +18,11 @@ import httpx
 ALLOWED_HOSTS = frozenset(
     {
         "home.treasury.gov", "markets.newyorkfed.org", "api.bls.gov", "data-api.ecb.europa.eu",
-        "www.federalreserve.gov", "api.gdeltproject.org",
+        "www.federalreserve.gov", "data.gdeltproject.org",
     }
 )  # fmt: skip
 MAX_BYTES = 5_000_000
+MAX_UNPACKED = 60_000_000
 # A site that says "too many requests" is left alone for longer than one that merely failed.
 BUSY_SECONDS = 60.0
 
@@ -53,6 +55,27 @@ class PublicWeb:
 
     def text(self, url: str, params: Mapping[str, str] | None = None, every: float = 0) -> str:
         """`every` is the least number of seconds between two requests to that site."""
+        body = self._get(url, params, every)
+        assert body is not None
+        return body.decode("utf-8-sig", errors="replace")
+
+    def unpacked(self, url: str) -> str | None:
+        """A gzip file as text, or None when the site has no such file."""
+        body = self._get(url, None, 0, may_be_missing=True)
+        if body is None:
+            return None
+        reader = zlib.decompressobj(zlib.MAX_WBITS | 16)
+        try:
+            plain = reader.decompress(body, MAX_UNPACKED)
+        except zlib.error as error:
+            raise WebError(f"{urlsplit(url).netloc}: the file cannot be unpacked.") from error
+        if reader.unconsumed_tail or not reader.eof:
+            raise WebError(f"{urlsplit(url).netloc}: the file is too large or cut off.")
+        return plain.decode("utf-8-sig", errors="replace")
+
+    def _get(
+        self, url: str, params: Mapping[str, str] | None, every: float, may_be_missing: bool = False
+    ) -> bytes | None:
         parts = urlsplit(url)
         if parts.scheme != "https" or parts.netloc not in ALLOWED_HOSTS:
             raise WebError(f"{parts.netloc} is not on the list of allowed sites.")
@@ -68,6 +91,8 @@ class PublicWeb:
                 with self._http.stream("GET", url, params=params) as response:
                     if response.status_code == 200:
                         return self._body(host, response)
+                    if response.status_code == 404 and may_be_missing:
+                        return None
                     problem = f"HTTP {response.status_code}"
             except httpx.ProxyError as error:
                 raise WebError(f"{host}: the network refused the connection.") from error
@@ -81,13 +106,13 @@ class PublicWeb:
         raise WebError(f"{host}: {problem}.")
 
     @staticmethod
-    def _body(host: str, response: httpx.Response) -> str:
+    def _body(host: str, response: httpx.Response) -> bytes:
         body = bytearray()
         for chunk in response.iter_bytes():
             body += chunk
             if len(body) > MAX_BYTES:
                 raise WebError(f"{host}: the answer is too large.")
-        return body.decode("utf-8-sig", errors="replace")
+        return bytes(body)
 
 
 def parse_xml(text: str) -> ET.Element:
