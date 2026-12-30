@@ -1,0 +1,27 @@
+# Module 12, corporate events. The requirement document gives no numbers: everything marked
+# provisional is a starting value that has not been tested on real data.
+
+max_check_age_days: 4          # provisional: an event list looked up longer ago is STALE
+max_news_age_hours: 24         # provisional: the same for the news of a stock
+risk_days: 3                   # the days ahead that event_days in config/traps.yaml looks at
+lookahead_days: 14             # provisional: events this many days ahead are shown
+min_dividend_pct: 2.0          # provisional: a smaller dividend, in % of the price, is no event risk
+
+# Events that have happened. Nothing counts until the stock has moved the same way.
+recent_days: 7                 # provisional: older ones are not looked at
+fresh_sessions: 3              # provisional: after this many sessions an event is in the price
+usual_move_sessions: 20        # provisional
+full_reaction: 2.0             # provisional: a move of this many usual moves counts fully
+min_reaction: 0.5              # provisional: share of a full reaction below which there is none
+unverified_factor: 0.5         # provisional: a news headline is worth half of a disclosure
+max_shared_stocks: 2           # provisional: an article about more stocks is a round-up
+upcoming_factor: 0.5           # provisional: a coming event makes any direction less certain
+weights:                       # provisional: strength of an event that the price fully confirms
+  order_win: 0.5
+  order_cancellation: 0.7
+  promoter_change: 0.6
+  regulatory: 0.7
+  legal: 0.6
+  merger: 0.5
+  acquisition: 0.5
+  demerger: 0.5
