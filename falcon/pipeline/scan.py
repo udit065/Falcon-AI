@@ -29,6 +29,7 @@ from falcon.core.clock import IST, bar_close
 from falcon.data.quality import freshness
 from falcon.data.sessions import at, day_final_time, slot
 from falcon.decision import DecisionEngine, Rating
+from falcon.events import calendar
 from falcon.pipeline import workers
 from falcon.pipeline.config import PipelineConfig
 from falcon.pipeline.memo import Memo
@@ -149,9 +150,15 @@ class Scanner:
         # Every engine reads much the same data, so each stock's reads are kept until it is done.
         data, universe = Memo(self._data), Memo(self._universe)
         evidence, failures = self.gather(stock, as_of, data, universe)
+        try:
+            events = calendar(stock, as_of, data)
+        except Exception as error:
+            self._note(f"calendar of {stock.symbol}", error)
+            failures["calendar"] += 1
+            events = None
         outcome = self._decider.decide(
             stock, as_of, evidence, data, universe,
-            signal_id=signal_id(stock.symbol, as_of), signals=signals,
+            signal_id=signal_id(stock.symbol, as_of), signals=signals, events=events,
             problems=self._price_problems(stock, as_of, data),
         )  # fmt: skip
         for name, error in outcome.failures.items():

@@ -52,6 +52,27 @@ python -m falcon.pipeline account       # the paper account and its risk
 python -m falcon.pipeline halt "why"    # emergency stop: no new trades until `resume "why"`
 ```
 
+## Results and company events
+
+Once a day, before the market opens:
+
+```
+python -m falcon.fundamentals refresh   # company results, needs the token
+python -m falcon.events refresh         # dividends, splits, bonus and rights issues, mergers
+python -m falcon.events calendar        # what is coming, and for which stocks
+```
+
+Upstox has no dates for results or board meetings, and the terms of the NSE and BSE websites do not allow programs to collect them. Until you add a date, the calendar says that results are due but the day is unknown:
+
+```
+python -m falcon.events add results TCS --date 2027-01-11 --url https://...
+python -m falcon.fundamentals note TCS 2026-12 estimate_net_profit 12500 --source "broker report"
+```
+
+Good results alone never count: the stock must have moved the same way since. Start the daily refresh before a results season. Upstox shows only four quarters, and growth needs the same quarter of the year before.
+
+## What a scan shows
+
 Each stock gets a decision with its reasons, risks and what would invalidate it. A WATCH shows the option, entry range, stop and three targets, but it is not a buy signal, and the score is not a chance of profit.
 
 BUY CE and BUY PE stay switched off until three things exist: a minimum score that backtests support (`min_buy_score` in `config/decision.yaml`), the portfolio risk check, and a probability validated on past trades.
