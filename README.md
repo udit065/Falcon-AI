@@ -37,6 +37,18 @@ BUY CE and BUY PE stay switched off until three things exist: a minimum score th
 
 The paper capital and every risk limit are in `config/risk.yaml`.
 
+## Test on the past
+
+```
+python -m falcon.backtest run --demo                    # made-up stocks, needs nothing
+python -m falcon.backtest options --from 2026-11-15 TCS # price history of options listed today
+python -m falcon.backtest run --from 2026-12-29         # every stored stock, since that day
+```
+
+It runs the same engines and trade plans on past days, buys at the ask, sells at the bid, and takes off all charges. Then it checks on days that nothing was chosen with whether a strategy, and each module, really earns more. The report is in `var/backtests`. It says SUPPORTED only when nothing speaks against a strategy.
+
+Days before the first stored stock list are left out. `--assume-universe` includes them for a first look, but such a result is biased and never counts as support. Keep reports private: Upstox allows its data for your own use only.
+
 ## Layout
 
 | Folder | What it holds |
