@@ -22,6 +22,8 @@ class DataConfig(BaseModel):
     quote_max_age_seconds: Positive = 120
     chain_max_age_seconds: Positive = 900
     chain_refresh_seconds: Positive = 600
+    # With this many days left or fewer, the expiry after the nearest one is refreshed too.
+    next_chain_days: Annotated[int, Field(ge=0)] = 12
 
     five_minute_history_days: Count = 180
     daily_history_days: Count = 1100

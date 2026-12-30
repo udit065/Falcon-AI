@@ -161,7 +161,7 @@ def deadline(contract: Contract, bought_at: datetime, cfg: ManagementConfig):
     out = at(contract.expiry - timedelta(days=cfg.expiry_exit_days), SESSION_OPEN)
     if out <= hold:
         return out, Reason.EXPIRY, f"The option expires on {contract.expiry:%d %b %Y}."
-    return hold, Reason.TIME, f"Held for {cfg.holding_days:g} days without reaching the end."
+    return hold, Reason.TIME, f"{cfg.holding_days:g} days is the longest that a trade is kept."
 
 
 def sell_all(held: Held, price: float, now: datetime, reason: Reason, detail: str) -> Advice:
@@ -384,6 +384,7 @@ class _Walk:
                 yield Reason.INVALID, why
             if (
                 e.component is Component.PRICE_MOMENTUM
+                and held.stop.kind is not Reason.STOP  # It has had its run.
                 and bid > held.breakeven
                 and e.strength >= cfg.exhaustion_strength
             ):

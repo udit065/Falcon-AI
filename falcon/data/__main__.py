@@ -13,15 +13,22 @@ from __future__ import annotations
 import argparse
 import asyncio
 import sys
-from datetime import time, timedelta
+from datetime import date, time, timedelta
 
 from sqlalchemy import func, select
 
-from falcon.contracts import Contract, Timeframe
+from falcon.contracts import Contract, Decision, Timeframe
 from falcon.core.clock import IST, now
 from falcon.core.config import load_env
 from falcon.core.db import Contract as ContractRow
-from falcon.core.db import UniverseMember, create_all, make_engine, session_factory
+from falcon.core.db import (
+    PositionRow,
+    SignalRow,
+    UniverseMember,
+    create_all,
+    make_engine,
+    session_factory,
+)
 from falcon.core.safety import assert_paper_only
 from falcon.data.config import load
 from falcon.data.feed import LiveFeed
@@ -85,24 +92,55 @@ class App:
         contracts = (k for keys in futures.values() for k in keys[:2])
         return [*self.config.context_indices, *stocks.values(), *contracts]
 
+    def paper_options(self) -> list[tuple[str, str, date]]:
+        """Key, stock and expiry of each option held on paper or named by a valid BUY signal.
+
+        Their stops and entries need a live price; the option chains are minutes old.
+        """
+        moment = now()
+        buys = (Decision.BUY_CE.value, Decision.BUY_PE.value)
+        with self.store.sessions() as session:
+            held = session.execute(
+                select(PositionRow.instrument_key, PositionRow.symbol, PositionRow.expiry).where(
+                    PositionRow.quantity_open > 0, PositionRow.expiry >= moment.date()
+                )
+            ).all()
+            signals = session.scalars(
+                select(SignalRow.payload).where(
+                    SignalRow.decision.in_(buys), SignalRow.expires_at > moment
+                )
+            ).all()
+        wanted = [p["plan"]["contract"] for p in signals if p.get("plan")]
+        return [
+            *((r.instrument_key, r.symbol, r.expiry) for r in held),
+            *((c["instrument_key"], c["symbol"], date.fromisoformat(c["expiry"])) for c in wanted),
+        ]
+
     def refresh_chains(self) -> int:
-        """The nearest expiry of every stock. One failure does not stop the others."""
+        """The nearest expiry of every stock, the next one when that is close, and those of the
+        options held. One failure does not stop the others."""
         stocks = self.stocks()
-        nearest: dict[str, dict[str, Contract]] = {}
-        for row in self.contracts():
+        held = {(symbol, expiry) for _, symbol, expiry in self.paper_options()}
+        soon = now().date() + timedelta(days=self.config.next_chain_days)
+        expiries: dict[str, list[date]] = {}
+        chains: dict[tuple[str, date], dict[str, Contract]] = {}
+        for row in self.contracts():  # In order of expiry.
             if row.kind == "FUT" or row.symbol not in stocks:
                 continue
-            found = nearest.setdefault(row.symbol, {})
-            if found and next(iter(found.values())).expiry != row.expiry:
-                continue
+            known = expiries.setdefault(row.symbol, [])
+            if row.expiry not in known:
+                wanted = not known or (len(known) == 1 and known[0] <= soon)
+                if not wanted and (row.symbol, row.expiry) not in held:
+                    continue
+                known.append(row.expiry)
+            found = chains.setdefault((row.symbol, row.expiry), {})
             found[row.instrument_key] = Contract(
                 instrument_key=row.instrument_key, symbol=row.symbol, kind=row.kind,
                 expiry=row.expiry, strike=row.strike, lot_size=row.lot_size,
                 tick_size=row.tick_size, trading_symbol=row.trading_symbol,
             )  # fmt: skip
         saved = 0
-        for symbol, contracts in nearest.items():
-            expiry = next(iter(contracts.values())).expiry
+        for (symbol, expiry), contracts in chains.items():
             try:
                 chain = self.client.chain(symbol, stocks[symbol], expiry, contracts)
             except UpstoxAuthError:
@@ -154,6 +192,19 @@ async def live(app: App, keys: list[str]) -> None:
             except TimeoutError:
                 pass
 
+    async def paper() -> None:
+        """Follow an option from its BUY signal on, so that its stop is checked in time."""
+        while not stop.is_set():
+            try:
+                options = await asyncio.to_thread(app.paper_options)
+                feed.follow(key for key, _, _ in options)
+            except Exception as error:  # The next round tries again.
+                print(f"{now():%H:%M} paper options not read: {error!r}", file=sys.stderr)
+            try:
+                await asyncio.wait_for(stop.wait(), 10)
+            except TimeoutError:
+                pass
+
     async def closing_time() -> None:
         end = at(now().astimezone(IST).date(), STOP_AT)
         while not stop.is_set() and now() < end:
@@ -165,7 +216,7 @@ async def live(app: App, keys: list[str]) -> None:
 
     try:
         async with asyncio.TaskGroup() as group:
-            for job in (feed.run(stop), chains(), closing_time()):
+            for job in (feed.run(stop), chains(), paper(), closing_time()):
                 group.create_task(job)
     except* UpstoxAuthError as group_error:
         raise group_error.exceptions[0] from None

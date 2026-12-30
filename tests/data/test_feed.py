@@ -305,3 +305,38 @@ def test_too_many_instruments_are_refused(box):
     keys = [f"NSE_EQ|{i}" for i in range(DataConfig().feed_max_instruments + 1)]
     with pytest.raises(ValueError, match="1501"):
         make(box, keys=keys)
+
+
+def test_an_option_can_be_added_while_the_feed_runs(box):
+    box.clock.now = ist(MON, 11)
+
+    async def go():
+        stop = asyncio.Event()
+        feed = make(box)
+
+        class Growing(Socket):
+            async def recv(self):
+                feed.follow(["NSE_FO|1", KEY])  # The second one is followed already.
+                return await super().recv()
+
+        at = ist(MON, 11, 0, 5)
+        lost = Growing(box.clock, [(at, tick(at, 100, 1)), ConnectionError("lost")])
+        again = Socket(box.clock, [], stop)
+        sockets = [lost, again]
+
+        async def connect(url):
+            return sockets.pop(0)
+
+        feed._connect, feed._sleep = connect, lambda s: asyncio.sleep(0)
+        await asyncio.wait_for(feed.run(stop), 20)
+        return [[json.loads(f)["data"]["instrumentKeys"] for f in s.sent] for s in (lost, again)]
+
+    lost, again = asyncio.run(go())
+    assert lost == [[KEY], ["NSE_FO|1"]] and again == [[KEY, "NSE_FO|1"]]
+
+
+def test_a_full_feed_takes_no_more(box):
+    box.config = box.config.model_copy(update={"feed_max_instruments": 2})
+    feed = make(box)
+    feed.follow(["NSE_FO|1", "NSE_FO|2"])
+    assert feed.keys == (KEY, "NSE_FO|1") and box.issues()["SILENT"] == 1

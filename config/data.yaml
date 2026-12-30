@@ -9,6 +9,9 @@ requests_per_30_minutes: 1900
 quote_max_age_seconds: 120 # provisional
 chain_max_age_seconds: 900 # provisional
 chain_refresh_seconds: 600 # provisional
+# New trades need at least 10 days to expiry (config/strikes.yaml), so near an expiry the next
+# month's chain is stored too. That doubles the chain requests, to about 1,300 in 30 minutes.
+next_chain_days: 12 # provisional
 
 # How much history to load the first time.
 five_minute_history_days: 180

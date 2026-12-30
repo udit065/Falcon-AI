@@ -19,5 +19,5 @@ max_iv_drop_pct: 25          # provisional: IV this much lower than at the entry
 max_daily_theta_pct: 8       # provisional: premium lost to one day's time decay
 
 max_evidence_age_minutes: 15 # provisional
-exhaustion_strength: 0.5     # provisional: momentum against a trade in profit closes it
+exhaustion_strength: 0.5     # provisional: momentum against a trade whose stop is at breakeven or higher
 invalidation_strength: 0.5   # provisional: trend structure against the trade closes it

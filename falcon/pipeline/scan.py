@@ -146,9 +146,24 @@ class Scanner:
     ) -> tuple[Row, Counter[str]]:
         """One stock, without storing it. Also returns which engines failed. `signals` are the
         earlier BUY signals still valid; None means nobody looked, which prevents a BUY."""
-        failures: Counter[str] = Counter()
         # Every engine reads much the same data, so each stock's reads are kept until it is done.
         data, universe = Memo(self._data), Memo(self._universe)
+        evidence, failures = self.gather(stock, as_of, data, universe)
+        outcome = self._decider.decide(
+            stock, as_of, evidence, data, universe,
+            signal_id=signal_id(stock.symbol, as_of), signals=signals,
+            problems=self._price_problems(stock, as_of, data),
+        )  # fmt: skip
+        for name, error in outcome.failures.items():
+            self._note(f"{name} of {stock.symbol}", error)
+            failures[name] += 1
+        return Row(outcome.signal, outcome.rating, outcome.pick), failures
+
+    def gather(
+        self, stock: Stock, as_of: datetime, data: MarketData, universe: Universe
+    ) -> tuple[list[Evidence], Counter[str]]:
+        """What every engine says about one stock, and which engines failed."""
+        failures: Counter[str] = Counter()
         evidence: list[Evidence] = []
         for name, engine in self._engines.items():
             try:
@@ -163,16 +178,7 @@ class Scanner:
                     for component in engine.components
                 )
             evidence += found
-
-        outcome = self._decider.decide(
-            stock, as_of, evidence, data, universe,
-            signal_id=signal_id(stock.symbol, as_of), signals=signals,
-            problems=self._price_problems(stock, as_of, data),
-        )  # fmt: skip
-        for name, error in outcome.failures.items():
-            self._note(f"{name} of {stock.symbol}", error)
-            failures[name] += 1
-        return Row(outcome.signal, outcome.rating, outcome.pick), failures
+        return evidence, failures
 
     def _price_problems(self, stock: Stock, as_of: datetime, data: MarketData) -> list[str]:
         bars = data.candles(stock.instrument_key, Timeframe.M5, as_of, 1)
