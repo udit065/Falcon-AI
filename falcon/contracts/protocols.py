@@ -8,16 +8,20 @@ from typing import Protocol, runtime_checkable
 
 from falcon.contracts.enums import Component, OptionType, Timeframe
 from falcon.contracts.models import (
+    Account,
     Candle,
     Contract,
     ContractPick,
     Evidence,
     OptionChain,
     OptionLeg,
+    PortfolioRisk,
     Quote,
+    RiskAssessment,
     ScheduledEvent,
     Signal,
     Stock,
+    TradePlan,
     TrapReport,
 )
 
@@ -107,4 +111,24 @@ class TrapDetector(Protocol):
         sequence means there are none, None means nobody looked. When an existing signal is
         checked again, `signal_id` and `expires_at` are its own.
         """
+        ...
+
+
+@runtime_checkable
+class RiskManager(Protocol):
+    """Module 21. `account` None means that nobody could read the account: no new trades."""
+
+    def assess(
+        self,
+        stock: Stock,
+        plan: TradePlan,
+        as_of: datetime,
+        data: MarketData,
+        account: Account | None,
+    ) -> RiskAssessment:
+        """May this trade be opened now, and with how many lots? Never ask this for an exit."""
+        ...
+
+    def review(self, as_of: datetime, data: MarketData, account: Account) -> PortfolioRisk:
+        """The state of the whole account."""
         ...
