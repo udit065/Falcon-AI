@@ -61,6 +61,14 @@ class ValidationConfig(Settings):
     seed: int = 23
 
 
+class EarlyLook(Settings):
+    """What `past` loads before everything else."""
+
+    stocks: Annotated[tuple[str, ...], Field(min_length=1)]
+    first_expiry: date
+    last_expiry: date
+
+
 class BacktestConfig(Settings):
     """See config/backtest.yaml for what each value means."""
 
@@ -80,6 +88,7 @@ class BacktestConfig(Settings):
     min_leads: Annotated[tuple[Share, ...], Field(min_length=1)] = (0.10,)
     min_coverage: Share = 0.5
     validation: ValidationConfig = ValidationConfig()
+    early_look: EarlyLook | None = None
 
     brokerage_per_order: Annotated[float, Field(ge=0)] = 20
     gst_pct: Percent = 18

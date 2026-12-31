@@ -18,6 +18,8 @@ from sqlalchemy.exc import OperationalError
 
 from falcon.backtest import backup as backups
 from falcon.backtest.backup import Backup, BackupError, check_private, restore
+from falcon.backtest.config import EarlyLook
+from falcon.backtest.config import load as load_config
 from falcon.backtest.market import RebuiltMarket
 from falcon.backtest.past import (
     PastLoader,
@@ -285,6 +287,25 @@ def test_stocks_of_the_first_test_are_loaded_before_the_others(desk, monkeypatch
     asked = [p for p in desk.upstox.asked if "5minute" in p]
     left = [i for i, p in enumerate(asked) if "|L" in p]
     assert left == list(range(len(left)))
+
+
+def test_the_early_look_is_loaded_before_everything_else(desk):
+    early = EarlyLook(stocks=("LEFT", "GONE"), first_expiry=EXPIRIES[1], last_expiry=EXPIRIES[1])
+    desk.load(early=early)
+    asked = desk.upstox.asked
+    options = [i for i, p in enumerate(asked) if "5minute" in p]
+    mine = [i for i, p in enumerate(asked) if "5minute" in p and "|L" in p and "27-10-2026" in p]
+    assert mine and mine == options[: len(mine)]
+    others = [i for i, p in enumerate(asked) if f"/v3/historical-candle/{KEYS['STAYS']}" in p]
+    assert mine[-1] < min(others)  # It doesn't wait for the prices of other stocks.
+    assert without_unfinished(desk.engine, [date(2026, 10, 20)]) == [date(2026, 10, 20)]
+    desk.said.clear()
+    desk.load(early=early)
+    assert not any("early look" in line for line in desk.said)
+
+
+def test_the_early_look_leaves_the_last_days_of_the_real_test_unseen():
+    assert load_config().early_look.last_expiry < date(2026, 7, 1)
 
 
 def test_options_are_followed_until_they_stop_trading():
