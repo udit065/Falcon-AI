@@ -19,7 +19,14 @@ from falcon.data.bars import BarBuilder, Minute, Trade
 from falcon.data.config import DataConfig
 from falcon.data.history import History
 from falcon.data.quality import Issue, QualityLog
-from falcon.data.sessions import FIVE_MINUTES, in_session, is_derivative, market_open, slot
+from falcon.data.sessions import (
+    FIVE_MINUTES,
+    in_session,
+    is_derivative,
+    known_at,
+    market_open,
+    slot,
+)
 from falcon.data.store import Store
 from falcon.data.upstox import FEED, UpstoxAuthError, UpstoxClient
 
@@ -282,10 +289,19 @@ class LiveFeed:
     def maintain(self) -> None:
         """Writes finished bars, and once a minute the quotes. Called about once a second."""
         moment = self._clock()
-        while self._ready:
-            key, candle = self._ready[0]
-            self._store.save_candles(key, [candle], FEED)
-            self._ready.pop(0)
+        i = 0
+        while i < len(self._ready):
+            key, candle = self._ready[i]
+            # The exchange's clock can be a little ahead: the next bar's first trade then
+            # arrives before this bar's end has come here. The store would refuse it.
+            if known_at(key, candle.start, candle.timeframe) > moment:
+                i += 1
+                continue
+            saved = self._store.save_candles(key, [candle], FEED)
+            self._ready.pop(i)
+            if saved.skipped or saved.rejected:
+                self._holes.setdefault(key, moment + _FILL_DELAY)
+                self._log.add(Issue.GAP, FEED, key, why="not saved", start=str(candle.start))
         if self._quotes_saved_at is None or (
             (moment - self._quotes_saved_at).total_seconds() >= self._config.quote_snapshot_seconds
         ):
