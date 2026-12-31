@@ -81,6 +81,67 @@ def test_a_download_beside_live_gets_less_until_live_stops(program, clock):
     assert 890 < send(history, clock, 1)[0] - start < 1000
 
 
+@pytest.fixture
+def evening(tmp_path, clock):
+    """Two programs on a Wednesday evening: the past download, and one with other work."""
+    clock.now = datetime.fromisoformat("2026-12-30 18:00+05:30").timestamp()
+    pair = [
+        SharedRateLimiter(
+            tmp_path / "count.sqlite", LIMITS, live=False, background=1400, beside_live=600,
+            market_closed=1800, clock=clock, sleep=clock.sleep,
+        )
+        for _ in range(2)
+    ]  # fmt: skip
+    yield pair
+    for limiter in pair:
+        limiter.close()
+
+
+def past(limiter, clock, count):
+    start = clock.now
+    for _ in range(count):
+        limiter.acquire(past=True)
+    return clock.now - start
+
+
+def test_expired_contracts_are_counted_apart_by_day_once_that_held(evening, clock):
+    download, other = evening
+    clock.now += 17 * 3600  # 11:00: not seen to hold yet
+    assert past(download, clock, 1400) < 300 and past(download, clock, 1) > 1400
+    clock.now += 7 * 3600  # 18:00
+    past(download, clock, 1000)
+    send(other, clock, 1300)
+    past(download, clock, 100)  # 2,400 within half an hour, and Upstox refused none.
+    clock.now += 17 * 3600  # 11:00 on Friday
+    start = clock.now
+    assert past(download, clock, 1800) < 300
+    assert send(other, clock, 1400)[-1] - start < 600
+    assert past(download, clock, 1) > 1000
+
+
+def test_a_refusal_of_too_many_together_joins_the_counts_for_a_week(evening, clock):
+    download, other = evening
+    past(download, clock, 1800)
+    send(other, clock, 150)
+    download.pause(30)  # Upstox refused.
+    start = clock.now
+    assert send(other, clock, 1)[0] - start > 1000  # The download's requests count here too.
+    clock.now += 7 * 3600 * 24 + 60
+    past(download, clock, 1800)
+    start = clock.now
+    assert send(other, clock, 100)[-1] - start < 60
+
+
+def test_a_refusal_for_another_reason_only_waits(evening, clock):
+    download, other = evening
+    past(download, clock, 100)
+    download.pause(30)
+    assert 29 < past(download, clock, 1) < 31
+    past(download, clock, 1600)
+    start = clock.now
+    assert send(other, clock, 400)[-1] - start < 60
+
+
 @pytest.mark.parametrize(
     "when, allowed",
     [("2026-12-30 08:14", 1800), ("2026-12-30 08:15", 1400), ("2026-12-30 15:59", 1400),

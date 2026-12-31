@@ -150,7 +150,7 @@ python -m falcon.backtest backup                        # copy it to a private G
 python -m falcon.backtest restore                       # and back into an empty database
 ```
 
-It needs an Upstox account on the Plus plan; the read-only Analytics Token in `.env` is enough. It loads the F&O stock list of every past day, including stocks that NSE has removed since, then the stocks' prices, then futures and options: first since 2024 for the 50 stocks of the first test, then for all others, newest six expiries first. Everything takes days, so stop it whenever you like: it goes on where it stopped. If an error stops it, Telegram tells you why. Falcon also warns there a day before the Upstox token ends. It is fastest from 4 PM to 8:15 AM and on weekends, because by day it leaves most of Upstox's request limit to live prices and scans. It stops at 25% battery or below 3 GB of free disk space.
+It needs an Upstox account on the Plus plan; the read-only Analytics Token in `.env` is enough. It loads the F&O stock list of every past day, including stocks that NSE has removed since, then the stocks' prices, then futures and options: first since 2024 for the 50 stocks of the first test, then for all others, newest six expiries first. Everything takes days, so stop it whenever you like: it goes on where it stopped. If an error stops it, Telegram tells you why. Falcon also warns there a day before the Upstox token ends. Upstox says that it counts these requests apart from those for live prices. Falcon trusts that from 4 PM to 8:15 AM and on weekends, and by day once it has seen it hold; if Upstox refuses, the download goes back to what live prices and scans leave over. It stops at 25% battery or below 3 GB of free disk space.
 
 What to know about this data:
 
