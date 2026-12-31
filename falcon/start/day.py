@@ -46,6 +46,7 @@ RETRY = timedelta(minutes=30)
 HISTORY_REQUESTS = 4  # for each instrument that is only a few days behind
 REQUESTS = 1400  # in 30 minutes, for everything but the live prices (config/data.yaml)
 REQUESTS_A_MINUTE = 300  # provisional: with the time to store the answers
+ENDED = "the Upstox token has ended"  # What to do about it is in data/token.py.
 SCAN = ("falcon.pipeline", "scan", "--top", "0")
 
 
@@ -131,11 +132,13 @@ class Day:
         browser: bool = True,
         dashboard: bool = True,
         tell: Tell,
+        token_ended: Callable[[datetime], bool] = lambda moment: False,
     ) -> None:
         self._facts, self._run, self._done, self._config = facts, run, done, config
         self._say = say
         self._prices = prices
         self._tell = tell
+        self._token_ended = token_ended  # The caller tells the owner how to fix it.
         self._services: dict[str, Service] = {}
         if dashboard:
             self._services["dashboard"] = Service(
@@ -206,7 +209,8 @@ class Day:
                 service.failures = service.failures + 1 if quick else 1
                 wait = min(10 * 2**service.failures, 300)
                 service.again = moment + timedelta(seconds=wait)
-                if service.failures in (1, 4):
+                known = name == "live" and self._token_ended(moment)  # Said elsewhere.
+                if service.failures in (1, 4) and not known:
                     self._say(f"{service.label} stopped and will start again by itself. The "
                               f"reason is in var\\logs\\{name}.log.")  # fmt: skip
         if program and not wanted:
@@ -218,7 +222,9 @@ class Day:
             if service.started is None or service.started.date() != moment.date():
                 if name == "live":
                     self._live_since = moment
-                if name in ("live", "alerts"):
+                if name == "live" and self._token_ended(moment):
+                    self._say(f"No live prices and no new scans, because {ENDED}.")
+                elif name in ("live", "alerts"):
                     late = name == "live" and moment.time() > SESSION_OPEN
                     more = " The first scan comes in about ten minutes." if late else ""
                     self._say(f"{service.label} are on.{more}")
@@ -268,6 +274,9 @@ class Day:
                 self._say("Live prices arrive again.")
                 self._tell.add("back", "Live prices arrive again, and the scans go on.", moment)
             self._tell.add("works", "Falcon is running and live prices arrive.", moment)
+        elif self._token_ended(moment):  # The owner was told that, and why there are no prices.
+            if before:
+                self._say(f"Live prices stopped, because {ENDED}.")
         elif before:
             self._say("Live prices stopped. Falcon keeps trying.")
             self._tell.add(
@@ -297,7 +306,7 @@ class Day:
             last = next((x for x in reversed(program.lines()) if x.strip()), "no reason given")
             self._say(f"PROBLEM: {job.name} did not work: {last.strip()[:200]}")
             self._again[job.mark] = moment + RETRY
-            if job.name in ("list", "history"):
+            if job.name == "list" or (job.name == "history" and not self._token_ended(moment)):
                 self._tell.add(
                     job.name, f"PROBLEM: {job.say.partition('.')[0]} did not work. Falcon tries "
                     "again by itself. The Upstox token or the internet connection may be the "
@@ -385,7 +394,9 @@ class Day:
         if self._live_since is None or moment < self._live_since + FILL:
             return None
         if not self._facts.prices_fresh(moment):
-            if not self._waiting:
+            if not self._waiting and self._token_ended(moment):
+                self._say(f"No scans, because {ENDED}.")
+            elif not self._waiting:
                 self._say("Waiting for live prices before the next scan. On a market holiday "
                           "there are none.")  # fmt: skip
             self._waiting = True

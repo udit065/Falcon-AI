@@ -387,3 +387,29 @@ def test_the_token_is_watched_while_the_window_is_open(tmp_path, monkeypatch, ca
     kinds = ["ended" if "token ended" in x else "ends" for x in said]
     assert kinds == ["ends", "ends", "ended", "ended"]
     assert len(phone) == 3 and content.decode() not in "".join([*phone, *said])
+
+
+def test_an_ended_token_is_named_instead_of_other_reasons(tmp_path):
+    codes, minutes = {"live": 2, "history": 2}, {"live": 1, **SHORT}
+    world = World(
+        tmp_path, at("08:50"), codes=codes, minutes=minutes, token_ended=lambda moment: True
+    )
+    world.fresh = False
+    world.until("12:00")
+    said = "\n".join(world.said)
+    assert "No live prices and no new scans, because the Upstox token has ended." in said
+    assert "No scans, because the Upstox token has ended." in said
+    for wrong in ("Live prices are on", "market holiday", "start again by itself"):
+        assert wrong not in said
+    assert not world.phone  # The message about the token says it all.
+
+
+def test_a_token_that_ends_while_prices_flow(tmp_path):
+    end = at("11:00")
+    world = World(tmp_path, at("08:50"), minutes=SHORT, token_ended=lambda moment: moment >= end)
+    world.until("11:00")
+    assert any(x.startswith("Live prices are on.") for x in world.said)
+    world.fresh = False
+    world.until("12:00")
+    assert "Live prices stopped, because the Upstox token has ended." in world.said
+    assert not any("keeps trying" in x for x in [*world.said, *world.phone])

@@ -23,7 +23,7 @@ from pathlib import Path
 from falcon.core.clock import now
 from falcon.core.config import load_env, secret
 from falcon.core.safety import assert_paper_only
-from falcon.data.token import token_warning
+from falcon.data.token import token_ended, token_warning
 from falcon.start.config import load
 from falcon.start.day import Day, Done
 from falcon.start.notices import Notices
@@ -181,6 +181,7 @@ def run(options: argparse.Namespace, done: Done) -> int:
         stored, Program, done, load(), say, prices=prices, alerts=alerts, tell=tell,
         browser=not (options.no_browser or options.unattended),
         dashboard=not options.no_dashboard,
+        token_ended=lambda moment: token_ended(secret("UPSTOX_ANALYTICS_TOKEN"), moment),
     )  # fmt: skip
     shown, failures = None, 0
     asked = False

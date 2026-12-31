@@ -26,6 +26,12 @@ def token_end(token: str | None) -> datetime | None:
         return None
 
 
+def token_ended(token: str | None, moment: datetime) -> bool:
+    """False if the token does not say."""
+    end = token_end(token)
+    return end is not None and end <= moment
+
+
 def token_warning(token: str | None, moment: datetime) -> tuple[bool, str] | None:
     """Whether the token has ended, and what to tell the owner. None if there is time left."""
     end = token_end(token)
