@@ -10,7 +10,7 @@ from typing import Any
 from falcon.contracts import ExternalData, ExternalItem
 from falcon.core.clock import IST
 from falcon.fundamentals.config import FundamentalsConfig
-from falcon.fundamentals.upstox import FINANCIALS, RATIOS, RESULTS, period_end
+from falcon.fundamentals.upstox import FINANCIALS, RATIOS, RESULTS, next_quarter, period_end
 
 NOTES = "result_note"  # typed in by the owner
 ANNOUNCEMENT = "announcement"  # the owner's calendar, written by falcon.events
@@ -64,18 +64,16 @@ def same_period_before(reports: Sequence[Report]) -> Report | None:
     return next((r for r in reports if r.end == wanted), None)
 
 
-def next_quarter(end: date) -> date:
-    """The last day of the quarter after the one that ended on `end`."""
-    first = (end + timedelta(days=1)).replace(day=1)
-    later = (first + timedelta(days=95)).replace(day=1)
-    return later - timedelta(days=1)
-
-
 def deadline(end: date, year_end: date | None, cfg: FundamentalsConfig) -> date:
     """The last day that the law allows for the results of the period that ended on `end`."""
     month = year_end.month if year_end else 3
     days = cfg.year_deadline_days if end.month == month else cfg.quarter_deadline_days
     return end + timedelta(days=days)
+
+
+def late(end: date, year_end: date | None, today: date, cfg: FundamentalsConfig) -> bool:
+    """Whether Upstox should have shown the results of that period before `today`."""
+    return today > deadline(end, year_end, cfg) + timedelta(days=cfg.publish_lag_days)
 
 
 def read(data: ExternalData, symbol: str, as_of: datetime) -> Books:

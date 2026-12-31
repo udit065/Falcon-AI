@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import calendar
 import math
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import date, datetime, timedelta
 from typing import Any, Protocol
 
@@ -59,6 +59,13 @@ def period_end(label: Any) -> date | None:
     except ValueError:
         return None
     return first.replace(day=calendar.monthrange(first.year, first.month)[1])
+
+
+def next_quarter(end: date) -> date:
+    """The last day of the quarter after the one that ended on `end`."""
+    first = (end + timedelta(days=1)).replace(day=1)
+    later = (first + timedelta(days=95)).replace(day=1)
+    return later - timedelta(days=1)
 
 
 def number(value: Any) -> float | None:
@@ -127,17 +134,23 @@ def ratios(data: Any) -> dict[str, dict[str, float | None]]:
 def _items(
     kind: str, symbol: str, basis: str, found: Mapping[date, Mapping[str, float]],
     known: Mapping[str, ExternalItem], before: datetime | None, at: datetime,
+    late: Callable[[date], bool] = lambda end: False,
 ) -> list[ExternalItem]:  # fmt: skip
+    """`before` is the last look-up that would have shown a new period of this basis."""
     out = []
+    names = ("first_seen", "not_before")
     for end, figures in sorted(found.items()):
         key = f"{basis}|{end}"
         old = known.get(key)
-        # A corrected figure is not a new result, so it keeps the time of the first one.
-        times = (
-            {name: old.payload[name] for name in ("first_seen", "not_before")}
-            if old
-            else {"first_seen": at.isoformat(), "not_before": before and before.isoformat()}
-        )
+        # A corrected figure is not a new result, so it keeps the time of the first one. Neither
+        # is a period that the other basis has shown before: a company files both together.
+        old = old or next((known[k] for b in BASES if (k := f"{b}|{end}") in known), None)
+        if old:
+            times = {name: old.payload[name] for name in names}
+        else:
+            # Late means that Upstox caught up, which does not say when the results came out.
+            since = None if before is None or late(end) else before.isoformat()
+            times = {"first_seen": at.isoformat(), "not_before": since}
         out.append(
             _item(kind, symbol, key, {"period": str(end), "basis": basis, **times, **figures}, at)
         )
@@ -153,30 +166,45 @@ def _item(kind: str, symbol: str, key: str, payload: dict, at: datetime) -> Exte
 
 def refresh(
     stock: Stock, client: Client, store: Store, data: ExternalData, at: datetime,
-    details_after: timedelta, bad: Report,
+    details_after: timedelta, late: Callable[[date], bool], bad: Report,
 ) -> list[date]:  # fmt: skip
     """Look one stock up and store it. Returns the quarters that are new since the last time.
 
-    One request on most days. Four more when there is a new quarter, or when the yearly figures
-    were last read longer than `details_after` ago.
+    `late` says whether the results of a period should have been out for some time already.
+    One request on most days, and two while the basis in use is late. Four more when there is a
+    new quarter, or when the yearly figures were last read longer than `details_after` ago.
     """
     symbol, base = stock.symbol, f"/v2/fundamentals/{isin_of(stock)}"
     known = {i.key: i for i in data.external(RESULTS, symbol, at)}
     before = data.external_checked(RESULTS, symbol, at)
-    basis, found = BASES[0], {}
-    for basis in _order(known.values()):
-        answer = client.get(
-            f"{base}/income-statement", {"type": basis, "time_period": "quarterly"}
-        )
-        found = quarters(answer, bad)
-        if found:
-            break
-    items = _items(RESULTS, symbol, basis, found, known, before, at)
-    store.save(RESULTS, symbol, items)
-    new = [date.fromisoformat(i.payload["period"]) for i in items if i.key not in known]
-
     read = data.external_checked(FINANCIALS, symbol, at)
-    if found and (new or read is None or at - read > details_after):
+    details_due = read is None or at - read > details_after
+    newest = max(map(_rank, known.values()), default=None)
+
+    best: tuple[date, bool] | None = None
+    basis, found = BASES[0], {}
+    for asked in _order(newest, details_due):
+        answer = client.get(
+            f"{base}/income-statement", {"type": asked, "time_period": "quarterly"}
+        )
+        got = quarters(answer, bad)
+        if not got:
+            continue
+        rank = (max(got), asked == BASES[0])
+        if best is None or rank > best:
+            best, basis, found = rank, asked, got
+        # Upstox can go on showing one basis that ended years ago while the other is current.
+        behind = newest is not None and rank[0] < newest[0]
+        if not behind and not late(next_quarter(rank[0])):
+            break
+    switched = newest is not None and basis != _basis(newest)
+    items = _items(
+        RESULTS, symbol, basis, found, known, None if switched else before, at, late
+    )  # fmt: skip
+    store.save(RESULTS, symbol, items)
+    new = [i for i in items if i.key not in known]
+
+    if found and (new or details_due):
         full = {"type": basis, "fs": "true"}
         yearly = years(
             client.get(f"{base}/income-statement", {**full, "time_period": "yearly"}),
@@ -190,10 +218,23 @@ def refresh(
         if table:
             details.append(_item(FINANCIALS, symbol, RATIOS, {"ratios": table}, at))
         store.save(FINANCIALS, symbol, details)
-    return new if before else []
+    periods = {i.payload["period"] for i in known.values()}
+    fresh = (i.payload["period"] for i in new if i.payload["period"] not in periods)
+    return [date.fromisoformat(period) for period in fresh] if before else []
 
 
-def _order(known: Iterable[ExternalItem]) -> tuple[str, ...]:
-    """A company without subsidiaries reports standalone only; do not ask twice every day."""
-    seen = {i.payload["basis"] for i in known}
-    return tuple(reversed(BASES)) if seen == {"standalone"} else BASES
+def _rank(item: ExternalItem) -> tuple[date, bool]:
+    """The newest period wins; consolidated when both have it. `reports` chooses the same way."""
+    return date.fromisoformat(item.payload["period"]), item.payload["basis"] == BASES[0]
+
+
+def _basis(rank: tuple[date, bool]) -> str:
+    return BASES[0] if rank[1] else BASES[1]
+
+
+def _order(newest: tuple[date, bool] | None, details_due: bool) -> tuple[str, ...]:
+    """The basis in use first, so that one request is enough on most days. When the yearly
+    figures are due, consolidated gets another chance."""
+    if newest is None or details_due or _basis(newest) == BASES[0]:
+        return BASES
+    return tuple(reversed(BASES))

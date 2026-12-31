@@ -374,7 +374,9 @@ class FalseSignalDetector:
         limit = timedelta(minutes=self.config.max_age_minutes)
         for e in evidence:
             if e.status in bad:
-                problems.append(f"{e.component.value} is {e.status.value}")
+                # The engine's own words say what is old; the component's name alone does not.
+                said = " ".join(e.warnings).rstrip(".")
+                problems.append(said or f"{e.component.value} is {e.status.value}")
             elif as_of - e.as_of > limit:
                 problems.append(f"{e.component.value} was worked out at "
                                 f"{e.as_of.astimezone(IST):%d %b %H:%M}")  # fmt: skip

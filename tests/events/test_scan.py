@@ -50,7 +50,7 @@ def box():
 
     def refresh(at):
         clock[0] = at
-        results.refresh(STOCK, client, store, stored, at, days, pytest.fail)
+        results.refresh(STOCK, client, store, stored, at, days, lambda end: False, pytest.fail)
         actions.refresh(STOCK, client, store, stored, at, pytest.fail)
 
     def scan(market):
