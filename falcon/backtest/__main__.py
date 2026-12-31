@@ -249,7 +249,7 @@ def _download(options) -> int:
     try:
         loader = PastLoader(
             app.engine, app.client, history, app.config.context_indices, say=say, battery=battery,
-            save=save,
+            save=save, early=load().early_look,
         )  # fmt: skip
         loader.run(options.first or EARLIEST, lambda: download(load_universe()).content)
         print("\nEverything is loaded.")

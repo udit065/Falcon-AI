@@ -42,6 +42,14 @@ validation:
   stress_slippage: 2         # provisional: results must survive this many times the slippage
   seed: 23
 
+# Loaded before everything else by `past`, for a quick first look at results. These stocks were picked
+# by hand, so their test can never say SUPPORTED. It ends in May 2026 because the first real test
+# keeps the last fifth of its days, from June 2026 on, unseen until its end.
+early_look:
+  stocks: [RELIANCE, HDFCBANK, ICICIBANK, BHARTIARTL, SBIN]
+  first_expiry: 2025-09-01
+  last_expiry: 2026-06-30
+
 # Charges by date. Brokerage is the owner's plan: Zerodha and Upstox Basic Rs 20, Upstox Plus Rs 30.
 brokerage_per_order: 20
 gst_pct: 18

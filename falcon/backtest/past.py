@@ -13,6 +13,9 @@ stopped at any moment, and goes on where it stopped. In this order:
    (`test_stocks`), because a test needs many days more than many stocks. Then the others, the
    newest half year first. A day can be tested once the options of all tested stocks for that
    day are loaded.
+
+`early_look` in config/backtest.yaml names a few stocks and months whose prices and options are
+loaded before steps 2 and 3, so that a first look at results need not wait for days.
 """
 
 from __future__ import annotations
@@ -34,6 +37,7 @@ from pydantic import ValidationError
 from sqlalchemy import Engine, delete, func, insert, select, update
 from sqlalchemy.exc import OperationalError
 
+from falcon.backtest.config import EarlyLook
 from falcon.backtest.options import DAYS_BEFORE_EXPIRY, near_strikes
 from falcon.contracts import Candle, Contract, Timeframe
 from falcon.core.clock import IST, SESSION_OPEN, now
@@ -231,10 +235,12 @@ class PastLoader:
         sleep: Callable[[float], None] = time.sleep,
         battery: Callable[[], int | None] = lambda: None,
         save: Callable[[], None] = lambda: None,
+        early: EarlyLook | None = None,
     ) -> None:
         """`history` makes a history loader that goes back the given number of days. `save` is
         called now and then to copy what is loaded to the backup."""
         self._save = save
+        self._early = early
         self._engine = engine
         self._sessions = session_factory(engine)
         self._client = client
@@ -278,6 +284,7 @@ class PastLoader:
             raise Stopped("No stock list is stored yet; start Falcon once first.")
         self.find_stocks(instrument_file)
         stocks = self.save_lists(first, listed)
+        self.load_early(stocks, first, listed)
         self.load_stock_prices(stocks, first)
         self.forget_split(stocks)
         self._save()
@@ -480,6 +487,37 @@ class PastLoader:
                     .where(PastExpiryRow.symbol == name, PastExpiryRow.expiry == expiry)
                     .values(done_at=None, detail={})
                 )
+
+    # The early look
+
+    def load_early(
+        self, stocks: dict[str, tuple[str, list[date]]], first: date, listed: date
+    ) -> None:
+        if self._early is None:
+            return
+        own = {s: stocks[s] for s in self._early.stocks if s in stocks}
+        with self._sessions() as session:
+            query = select(PastExpiryRow.symbol, PastExpiryRow.expiry).where(
+                PastExpiryRow.done_at.is_(None), PastExpiryRow.symbol.in_(own),
+                PastExpiryRow.expiry >= max(first, self._early.first_expiry),
+                PastExpiryRow.expiry <= self._early.last_expiry,
+            )  # fmt: skip
+            todo = {(s, e) for s, e in session.execute(query)}
+        if not todo:
+            return
+        self._say(f"First, for an early look: {len(todo)} stock months of {', '.join(own)}.")
+        self.load_stock_prices(own, first)
+        self.forget_split(own)
+        # By month, not by stock: after a stop, the finished months can be tested on every stock.
+        began = time.monotonic()
+        for count, (symbol, expiry) in enumerate(sorted(todo, key=lambda t: t[1], reverse=True), 1):
+            self.load_expiry(symbol, stocks[symbol][0], expiry, listed)
+            left = (time.monotonic() - began) / count * (len(todo) - count) / 60
+            self._say(
+                f"  {count} of {len(todo)}: {symbol} {expiry:%b %Y}. About {left:.0f} minutes left."
+            )
+        self._say("The early look's options are loaded. Its test can start now.")
+        self._save()
 
     # Step 3
 
