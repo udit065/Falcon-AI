@@ -314,12 +314,18 @@ class DataQualityLog(Base):
     count: Mapped[int] = mapped_column(Integer, default=1)
 
 
+# Several programs share the SQLite file, and only one can write at a time. The others wait this
+# long for their turn; SQLite's own 5 seconds are too short on a busy computer.
+LOCK_WAIT_SECONDS = 60
+
+
 def make_engine(url: str | None = None) -> Engine:
     engine = create_engine(url or database_url())
     if engine.dialect.name == "sqlite":
 
         @event.listens_for(engine, "connect")
         def _pragmas(connection, _record):
+            connection.execute(f"PRAGMA busy_timeout={LOCK_WAIT_SECONDS * 1000}")
             connection.execute("PRAGMA foreign_keys=ON")
             connection.execute("PRAGMA journal_mode=WAL")
 

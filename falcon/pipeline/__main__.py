@@ -179,7 +179,7 @@ def main(arguments: list[str] | None = None) -> int:
             probability=ProbabilityEngine(),
         )  # fmt: skip
         scanner = Scanner(data, universe, engines(), decider, ScanStore(engine), config)
-        size = 1 if options.demo else workers.count(config.workers, len(stocks))
+        size = 1 if options.demo else workers.count(config, len(stocks))
         if size == 1:
             result = scanner.run(as_of, stocks, _progress)
         else:

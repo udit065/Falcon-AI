@@ -30,6 +30,7 @@ from falcon.pipeline.demo import DemoMarket
 from falcon.pipeline.memo import Memo
 from falcon.pipeline.scan import Scanner, scan_time
 from falcon.pipeline.store import ScanStore
+from falcon.start.processes import free_memory
 from falcon.strikes import SELECTOR
 from falcon.testing import FakeMarket
 from falcon.traps import DETECTOR
@@ -318,6 +319,20 @@ def test_same_result_from_the_database_and_from_worker_processes(db):
         assert real.rating.coverage == made_up.rating.coverage
         # The databases hold two chains, the made-up market has one for every minute.
         assert real.rating.score == pytest.approx(made_up.rating.score, abs=1)
+
+
+@pytest.mark.parametrize(
+    ("free", "size"), [(None, 8), (4000, 8), (900, 6), (600, 3), (450, 1), (260, 1), (0, 1)]
+)
+def test_fewer_processes_when_memory_is_short(monkeypatch, free, size):
+    monkeypatch.setattr(workers.os, "cpu_count", lambda: 12)
+    monkeypatch.setattr(workers, "free_memory", lambda: free)
+    assert workers.count(PipelineConfig(), 224) == size
+    assert workers.count(PipelineConfig(workers=5), 224) == 5  # The owner's number stands.
+
+
+def test_the_free_memory_of_this_computer_is_read():
+    assert 0 < free_memory() < 10_000_000
 
 
 # Command line

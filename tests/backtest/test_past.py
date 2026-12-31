@@ -5,6 +5,7 @@ import gzip
 import io
 import json
 import re
+import sqlite3
 import subprocess
 from datetime import date, datetime, timedelta
 from fractions import Fraction
@@ -12,6 +13,7 @@ from fractions import Fraction
 import httpx
 import pytest
 from sqlalchemy import func, select
+from sqlalchemy.exc import OperationalError
 
 from falcon.backtest import backup as backups
 from falcon.backtest.backup import Backup, BackupError, check_private, restore
@@ -483,3 +485,41 @@ def test_nothing_is_sent_when_the_repository_becomes_public(desk, remote):
     done = subprocess.run(["git", "-C", str(remote), "rev-parse", "main"], capture_output=True)
     assert done.returncode != 0
     assert not list(backups.Path("var").glob("backup-*"))
+
+
+def busy():
+    return OperationalError("INSERT", {}, sqlite3.OperationalError("database is locked"))
+
+
+def test_a_busy_database_does_not_end_the_download(desk, monkeypatch):
+    real, failures = PastLoader._save_contracts, [busy(), busy()]
+
+    def save(self, *arguments):
+        if failures:
+            raise failures.pop()
+        return real(self, *arguments)
+
+    monkeypatch.setattr(PastLoader, "_save_contracts", save)
+    desk.load()
+    assert not failures
+    open_months = select(PastExpiryRow.symbol).where(PastExpiryRow.done_at.is_(None))
+    assert desk.rows(select(PastExpiryRow.symbol)) and not desk.rows(open_months)
+
+
+def test_a_database_that_stays_busy_or_is_broken_stops_it(desk, monkeypatch):
+    def fail(self, *_):
+        raise errors[0]
+
+    monkeypatch.setattr(PastLoader, "find_stocks", fail)
+    errors = [busy()]
+    with pytest.raises(Stopped, match="busy"):
+        desk.load()
+    errors = [OperationalError("INSERT", {}, sqlite3.OperationalError("disk I/O error"))]
+    with pytest.raises(OperationalError):
+        desk.load()
+
+
+def test_a_writer_waits_for_its_turn(desk):
+    """Longer than SQLite's own 5 seconds."""
+    with desk.engine.connect() as connection:
+        assert connection.exec_driver_sql("PRAGMA busy_timeout").scalar() == 60_000
