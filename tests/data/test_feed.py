@@ -3,7 +3,7 @@ import json
 from datetime import date, timedelta
 
 import pytest
-from data_helpers import FUTURE, KEY, day_bars, encode, ist, tick
+from data_helpers import FUTURE, KEY, bar, day_bars, encode, ist, tick
 
 from falcon.contracts import Timeframe
 from falcon.data import wire
@@ -128,6 +128,41 @@ def test_a_bar_joined_halfway_is_not_saved(box):
     feed.maintain()
     assert [b.start for b in bars(box)] == [ist(MON, 10, 5)]
     assert feed._bars.dropped == {KEY}
+
+
+def test_a_slow_clock_does_not_lose_bars(box):
+    """The computer's clock is a third of a second behind the exchange's, so a bar can be
+    complete before its end has come here."""
+    feed, late = make(box), timedelta(seconds=0.33)
+    for i, second in enumerate((-10, 0.1, 300.1, 600.1, 900.1)):
+        sent = ist(MON, 10) + timedelta(seconds=second)
+        box.clock.now = sent - late
+        feed.handle(tick(sent, 100 + i, 1000 + i))
+        feed.maintain()
+        assert len(bars(box)) == max(0, i - 2)  # Not before its time has come.
+        box.clock.now += timedelta(seconds=1)
+        feed.maintain()
+        assert len(bars(box)) == max(0, i - 1)
+    assert [b.start.minute for b in bars(box)] == [0, 5, 10] and not feed._holes
+
+
+def test_a_waiting_bar_does_not_hold_up_the_others(box):
+    feed = make(box, keys=(KEY, FUTURE))
+    box.clock.now = ist(MON, 10, 5) - timedelta(seconds=0.3)
+    feed._ready = [(KEY, bar(ist(MON, 10))), (FUTURE, bar(ist(MON, 9, 55)))]
+    feed.maintain()
+    assert [key for key, _ in feed._ready] == [KEY]
+    assert len(box.market.candles(FUTURE, Timeframe.M5, box.clock(), 9)) == 1
+
+
+def test_a_bar_that_cannot_be_saved_becomes_a_hole(box, monkeypatch):
+    feed = make(box)
+    box.clock.now = ist(MON, 10, 5, 1)
+    feed._ready = [(KEY, bar(ist(MON, 10)))]
+    behind = ist(MON, 10, 4, 59)  # The clock was set back in between.
+    monkeypatch.setattr(box.store, "_clock", lambda: behind)
+    feed.maintain()
+    assert not feed._ready and KEY in feed._holes and box.issues()["GAP"] == 1
 
 
 def test_bad_ticks_are_dropped_and_counted(box):
