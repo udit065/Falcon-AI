@@ -83,16 +83,17 @@ class FundamentalsEngine:
         business, reasons, metrics = self._business(books)
         if as_of - books.checked > timedelta(days=cfg.max_check_age_days):
             return unknown(
-                f"Results were last looked up on {books.checked.astimezone(IST):%d %b %Y}.",
+                f"Company results were last looked up on {books.checked.astimezone(IST):%d %b %Y}.",
                 DataStatus.STALE, metrics=metrics,
             )  # fmt: skip
         today = as_of.astimezone(IST).date()
         following = reports.next_quarter(latest.end)
-        due = reports.deadline(following, books.years[-1].end if books.years else None, cfg)
-        if today > due + timedelta(days=cfg.publish_lag_days):
+        year_end = books.years[-1].end if books.years else None
+        if reports.late(following, year_end, today, cfg):
+            due = reports.deadline(following, year_end, cfg)
             return unknown(
-                f"The newest results are for {latest.end:%b %Y}, but those for "
-                f"{following:%b %Y} were due by {due:%d %b %Y}.",
+                f"Company results are old (newest: {latest.end:%b %Y}; those for "
+                f"{following:%b %Y} were due by {due:%d %b %Y}).",
                 DataStatus.STALE, metrics=metrics,
             )  # fmt: skip
         if business is None:

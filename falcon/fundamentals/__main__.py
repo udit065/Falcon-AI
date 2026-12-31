@@ -20,7 +20,7 @@ from collections.abc import Callable
 from datetime import date, timedelta
 
 from falcon.contracts import ExternalItem, Provenance, Stock
-from falcon.core.clock import now
+from falcon.core.clock import IST, now
 from falcon.core.config import load_env
 from falcon.core.safety import assert_paper_only
 from falcon.data.__main__ import App
@@ -28,7 +28,7 @@ from falcon.data.external import ExternalStore
 from falcon.data.market import DbMarketData
 from falcon.data.quality import Issue
 from falcon.data.upstox import UpstoxAuthError, UpstoxError
-from falcon.fundamentals import upstox
+from falcon.fundamentals import reports, upstox
 from falcon.fundamentals.config import load
 from falcon.fundamentals.engine import FundamentalsEngine
 from falcon.fundamentals.reports import NOTE_NUMBERS, NOTE_TEXTS, NOTES
@@ -61,13 +61,17 @@ def each_stock(app: App, symbols: list[str], work: Callable[[Stock], None]) -> i
 
 def _refresh(app: App, symbols: list[str]) -> int:
     store = ExternalStore(app.engine, app.config, app.log)
-    data, after = DbMarketData(app.engine, app.config), timedelta(days=load().refresh_details_days)
+    data, cfg = DbMarketData(app.engine, app.config), load()
+    after = timedelta(days=cfg.refresh_details_days)
 
     def work(stock: Stock) -> None:
         def bad(what: str) -> None:
             app.log.add(Issue.INVALID, upstox.SOURCE, stock.symbol, what=what[:100])
 
-        for end in upstox.refresh(stock, app.client, store, data, now(), after, bad):
+        def late(end: date) -> bool:
+            return reports.late(end, None, now().astimezone(IST).date(), cfg)
+
+        for end in upstox.refresh(stock, app.client, store, data, now(), after, late, bad):
             print(f"{stock.symbol}: new results for {end:%b %Y}")
 
     return each_stock(app, symbols, work)

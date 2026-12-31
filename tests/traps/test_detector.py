@@ -326,6 +326,12 @@ def test_stale_inputs_block():
         item(Component.SMC, as_of=NOON - timedelta(minutes=16)),
     ):
         assert check(market, evidence=(evidence,))[1][K.STALE_DATA].state is TRAP
+    old = Evidence.unknown(
+        Component.EVENTS_NEWS, "test", "TESTCO", NOON,
+        "Company results are old (newest: Jun 2025).", DataStatus.STALE,
+    )  # fmt: skip
+    said = check(market, evidence=(old,))[1][K.STALE_DATA].detail
+    assert said == "Company results are old (newest: Jun 2025)."
     missing = item(Component.SMC, DataStatus.UNKNOWN)
     assert check(market, evidence=(missing,))[1][K.STALE_DATA].state is CLEAR
 

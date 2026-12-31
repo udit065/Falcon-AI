@@ -11,7 +11,9 @@ from falcon.data.market import DbMarketData
 from falcon.data.quality import QualityLog
 from falcon.data.upstox import UpstoxClient
 from falcon.fundamentals import reports, upstox
+from falcon.fundamentals.config import load
 
+CFG = load()
 DAY = timedelta(days=1)
 START = ist(date(2027, 1, 12), 8)
 
@@ -37,8 +39,9 @@ class Box:
     def refresh(self):
         self.site.paths.clear()
         return upstox.refresh(
-            STOCK, self.client, self.store, self.data, self.now, 30 * DAY, self.bad.append
-        )
+            STOCK, self.client, self.store, self.data, self.now, 30 * DAY,
+            lambda end: reports.late(end, None, self.now.date(), CFG), self.bad.append,
+        )  # fmt: skip
 
     def books(self, at=None):
         return reports.read(self.data, "TESTCO", at or self.now)
@@ -90,6 +93,62 @@ def test_a_company_without_subsidiaries(box):
     box.now += DAY
     box.refresh()
     assert box.site.paths == ["income-statement"]
+
+
+OLD = ("Mar 2015", "Dec 2014", "Sep 2014", "Jun 2014")
+
+
+def test_the_newer_basis_wins_when_the_other_one_ended_years_ago(box):
+    # Stored before this was handled: only the consolidated quarters that end in 2015.
+    box.site.quarters = {"consolidated": quarterly([50, 49, 48, 47], [5, 5, 5, 5], OLD)}
+    box.refresh()
+    assert box.books().latest.end == date(2015, 3, 31)
+
+    box.now += DAY
+    box.site.quarters["standalone"] = earlier(100)
+    box.refresh()
+    books = box.books()
+    assert (books.latest.end, books.latest.basis) == (date(2026, 9, 30), "standalone")
+    assert books.years and {r.basis for r in books.years} == {"standalone"}
+    # They were out long before, so nobody may take them for results of today.
+    assert books.latest.not_before is None
+
+    box.now += DAY
+    assert box.refresh() == [] and box.site.paths == ["income-statement"]
+
+    box.now += DAY
+    box.site.quarters["standalone"] = quarterly([1200, 1000, 990, 980], [130, 100, 99, 98])
+    assert box.refresh() == [date(2026, 12, 31)]
+    assert box.books().latest.not_before == box.now - DAY
+    assert box.books().year_ago.figures["net_profit"] == 90
+
+
+def test_consolidated_is_used_again_when_it_catches_up(box):
+    box.site.quarters = {
+        "consolidated": quarterly([50, 49, 48, 47], [5, 5, 5, 5], OLD), "standalone": earlier(100),
+    }  # fmt: skip
+    box.refresh()
+    assert box.books().latest.basis == "standalone"
+    box.now += 31 * DAY
+    box.site.quarters["consolidated"] = earlier(110)
+    assert box.refresh() == []  # The same quarters on another basis are not news.
+    books = box.books()
+    assert books.latest.basis == books.years[-1].basis == "consolidated"
+    assert books.latest.first_seen == START
+
+
+def test_results_that_upstox_shows_late_are_not_fresh(box):
+    late = quarterly([900, 890, 880, 870], [90, 89, 88, 87], OLD)
+    box.site.quarters = {"consolidated": late, "standalone": late}
+    box.refresh()
+    box.now += DAY
+    box.refresh()
+    assert box.site.paths == ["income-statement"] * 2
+    box.now += DAY
+    box.site.quarters["consolidated"] = earlier(100)
+    box.refresh()
+    assert box.books().latest.end == date(2026, 9, 30)
+    assert box.books().latest.not_before is None
 
 
 def test_gaps_are_never_zero(box):
