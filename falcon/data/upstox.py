@@ -142,7 +142,7 @@ class UpstoxClient:
         for attempt in range(self._config.request_attempts):
             if attempt:
                 self._sleep(min(2.0**attempt, 30.0))
-            self._limiter.acquire()
+            self._limiter.acquire(past=path.startswith("/v2/expired-instruments/"))
             try:
                 response = self._http.get(path, params=params)
             except httpx.ProxyError as error:  # The network settings block this address.
