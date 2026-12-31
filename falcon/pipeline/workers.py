@@ -14,13 +14,21 @@ from datetime import datetime
 from typing import Any
 
 from falcon.contracts import Signal, Stock
+from falcon.pipeline.config import PipelineConfig
+from falcon.start.processes import free_memory
 
 _scanner: Any = None  # one per worker process
 
 
-def count(wanted: int, stocks: int) -> int:
-    """0 means automatic: all processors but one, and no more than 8 to limit memory."""
-    workers = wanted or min((os.cpu_count() or 1) - 1, 8)
+def count(config: PipelineConfig, stocks: int) -> int:
+    """0 means automatic: all processors but one, no more than 8, and no more than fit into the
+    free memory. Once Windows has to swap, more processes make a scan slower, not faster."""
+    workers = config.workers
+    if not workers:
+        workers = min((os.cpu_count() or 1) - 1, 8)
+        free = free_memory()
+        if free is not None:
+            workers = min(workers, (free - config.spare_memory_mb) // config.worker_memory_mb)
     return max(1, min(workers, stocks // 4))
 
 

@@ -32,6 +32,7 @@ from typing import Any
 
 from pydantic import ValidationError
 from sqlalchemy import Engine, delete, func, insert, select, update
+from sqlalchemy.exc import OperationalError
 
 from falcon.backtest.options import DAYS_BEFORE_EXPIRY, near_strikes
 from falcon.contracts import Candle, Contract, Timeframe
@@ -248,6 +249,24 @@ class PastLoader:
         return self._clock().astimezone(IST).date()
 
     def run(self, first: date, instrument_file: Callable[[], bytes]) -> None:
+        """A database that stays busy doesn't end a run of days: it goes on from what is stored,
+        as after a stop."""
+        tries, last = 0, 0.0
+        while True:
+            try:
+                return self._run(first, instrument_file)
+            except OperationalError as error:
+                if "locked" not in str(error.orig):
+                    raise
+            if time.monotonic() - last > 3600:  # An earlier one that passed doesn't count.
+                tries = 0
+            tries, last = tries + 1, time.monotonic()
+            if tries >= WAITS:
+                raise Stopped("Another program kept the database busy. Start this again later.")
+            print("  The database is busy. Waiting, then going on.", flush=True)
+            self._sleep(WAIT_SECONDS)
+
+    def _run(self, first: date, instrument_file: Callable[[], bytes]) -> None:
         with self._sessions() as session:
             query = select(func.min(UniverseMember.trade_date)).where(
                 UniverseMember.source == LISTED

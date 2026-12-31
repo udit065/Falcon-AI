@@ -1,3 +1,6 @@
 # Scanner. When a stock is worth watching or buying is in config/decision.yaml.
 price_max_age_seconds: 600   # provisional: an older stock price means NO TRADE
 workers: 0                   # processes that scan side by side; 0 is automatic
+# With little free memory, "automatic" starts fewer; the results are the same.
+worker_memory_mb: 100        # provisional: what one process takes, as seen on the owner's laptop
+spare_memory_mb: 300         # provisional: left free for the other programs

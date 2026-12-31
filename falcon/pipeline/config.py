@@ -12,6 +12,8 @@ class PipelineConfig(BaseModel):
 
     price_max_age_seconds: Annotated[float, Field(gt=0)] = 600
     workers: Annotated[int, Field(ge=0, le=32)] = 0
+    worker_memory_mb: Annotated[int, Field(gt=0)] = 100
+    spare_memory_mb: Annotated[int, Field(ge=0)] = 300
 
 
 def load() -> PipelineConfig:

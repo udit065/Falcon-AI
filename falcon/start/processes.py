@@ -103,6 +103,29 @@ def battery() -> int | None:
     return power.percent if power.line == 0 and power.percent <= 100 else None
 
 
+class _Memory(ctypes.Structure):
+    _fields_ = [
+        ("length", ctypes.c_uint32), ("load", ctypes.c_uint32), ("total", ctypes.c_uint64),
+        ("free", ctypes.c_uint64), ("page_total", ctypes.c_uint64), ("page_free", ctypes.c_uint64),
+        ("own_total", ctypes.c_uint64), ("own_free", ctypes.c_uint64),
+        ("own_extended", ctypes.c_uint64),
+    ]  # fmt: skip
+
+
+def free_memory() -> int | None:
+    """Megabytes that programs can still take without pushing others out, None if unknown."""
+    if WINDOWS:
+        memory = _Memory(length=ctypes.sizeof(_Memory))
+        if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(memory)):
+            return None
+        return memory.free // 2**20
+    try:
+        lines = Path("/proc/meminfo").read_text().splitlines()
+        return next(int(x.split()[1]) // 1024 for x in lines if x.startswith("MemAvailable:"))
+    except (OSError, StopIteration):
+        return None
+
+
 def stay_awake(on: bool) -> None:
     """Keeps Windows from going to sleep by itself. Closing the lid still does."""
     if WINDOWS:
