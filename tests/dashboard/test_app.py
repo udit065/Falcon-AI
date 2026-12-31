@@ -1,5 +1,6 @@
 """Runs every page without a browser. Needs the `web` extra."""
 
+import sys
 from pathlib import Path
 
 import pytest
@@ -66,6 +67,8 @@ def testing(monkeypatch, tmp_path):
     streamlit = pytest.importorskip("streamlit")
     streamlit.cache_data.clear()
     streamlit.cache_resource.clear()
+    # Streamlit puts each page here as the main program, and new processes would start from it.
+    monkeypatch.setitem(sys.modules, "__main__", sys.modules["__main__"])
     monkeypatch.chdir(tmp_path)
     for name in ("DATABASE_URL", "UPSTOX_ANALYTICS_TOKEN", launcher.DATABASE):
         monkeypatch.delenv(name, raising=False)
@@ -177,3 +180,35 @@ def test_a_damaged_choice_means_dark(tmp_path, monkeypatch, text):
     look.CHOICE.parent.mkdir()
     look.CHOICE.write_text(text)
     assert look.chosen() == look.DARK
+
+
+def old_news_page(blocked):
+    from datetime import timedelta
+
+    from falcon.contracts import Decision
+    from falcon.core.clock import now
+    from falcon.dashboard import app
+    from falcon.dashboard.read import Scan
+
+    found = app.scan()
+    why = "Blocked by stale_data (TRAP): World news was last looked up on 31 Dec at 15:39."
+    signals = tuple(
+        s.model_copy(
+            update={"decision": Decision.NO_TRADE, "reasons": (why if blocked else "Low score.",)}
+        )
+        for s in found.signals
+    )
+    found = Scan(now() - timedelta(minutes=1), signals, 0)
+    app.banner(found)
+    app.overview(found)
+
+
+@pytest.mark.parametrize("blocked", [True, False])
+def test_a_scan_with_old_news_is_not_shown_as_a_normal_result(
+    testing, stored, monkeypatch, blocked
+):
+    monkeypatch.setenv(launcher.DATABASE, stored)
+    shown = testing.from_function(old_news_page, args=(blocked,), default_timeout=30).run()
+    assert not shown.exception
+    assert any("news was too old" in x.value for x in shown.warning) is blocked
+    assert any("normal result" in x.value for x in shown.info) is not blocked

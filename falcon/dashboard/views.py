@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from datetime import datetime
 from typing import Any
 
@@ -109,6 +109,17 @@ def main_reason(signal: Signal) -> str:
     if signal.decision is Decision.WATCH and (missing := missing_for_buy(signal)):
         return f"Not a BUY yet: {missing[0]}"
     return readable(signal.reasons[0])
+
+
+# What the trap check says when the news engine called its look-ups too old.
+_OLD_NEWS = re.compile(
+    rf"^Blocked by {TrapKind.STALE_DATA} .*\b(News about \S+|World news) was last looked up on "
+)
+
+
+def old_news(reasons: Iterable[Sequence[str]]) -> int:
+    """How many stocks of a scan were blocked because their news was looked up too long ago."""
+    return sum(any(_OLD_NEWS.search(r) for r in stock) for stock in reasons)
 
 
 def ranked(signals: Sequence[Signal]) -> list[Signal]:

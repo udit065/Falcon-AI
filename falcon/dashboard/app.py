@@ -156,6 +156,12 @@ def _plain(text: str) -> str:
     return text
 
 
+def nothing(found: Scan, text: str) -> None:
+    normal = not views.old_news(s.reasons for s in found.signals)
+    why = "That is a normal result." if normal else "But its news was too old, as said above."
+    st.info(f"{text} {why}")
+
+
 def score_note() -> None:
     st.caption("The score ranks the evidence out of 100. It is not a chance of profit.")
 
@@ -212,7 +218,7 @@ def overview(found: Scan) -> None:
     st.subheader("Top of the list")
     top = [s for s in views.ranked(signals) if s.decision is not Decision.NO_TRADE][:5]
     if not top:
-        st.info("No stock is worth watching in this scan. That is a normal result.")
+        nothing(found, "No stock is worth watching in this scan.")
     for signal in top:
         idea(signal, moment, short=True)
     score_note()
@@ -301,7 +307,7 @@ def best(found: Scan) -> None:
         with tab:
             chosen = views.ideas(found.signals, kind)
             if not chosen:
-                st.info(f"No {kind} setup passed the checks in this scan. That is a normal result.")
+                nothing(found, f"No {kind} setup passed the checks in this scan.")
             for signal in chosen[:10]:
                 idea(signal, now())
             if len(chosen) > 10:
@@ -781,6 +787,13 @@ def banner(found: Scan | None) -> None:
         )
     elif found and now() - found.as_of > timedelta(minutes=20):
         st.warning(f"The last scan is from {views.when(found.as_of)}. Prices have moved since.")
+    if found and (blocked := views.old_news(s.reasons for s in found.signals)):
+        st.warning(
+            f"**This scan is not complete: its news was too old.** Falcon blocked {blocked} "
+            f"{'stock' if blocked == 1 else 'stocks'} because the news was looked up too long "
+            "ago, so good setups may be missing here.",
+            icon="⚠️",
+        )
 
 
 @st.fragment(run_every=30)

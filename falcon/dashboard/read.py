@@ -138,6 +138,16 @@ class Reader:
             )
             return newest, session.scalar(count) or 0
 
+    def reasons(self, as_of: datetime) -> list[list[str]]:
+        """Why each stock of one scan got its result. Much smaller than the whole signals."""
+        with self._sessions() as session:
+            rows = session.scalars(
+                select(SignalRow.payload).where(
+                    SignalRow.dedupe_key.like(SCANS), SignalRow.as_of == as_of
+                )
+            )
+            return [payload["reasons"] for payload in rows]
+
     def scan(self) -> Scan | None:
         """The scanner stores stocks one at a time, so a scan can be read while it runs.
         Until it is done, the other stocks keep their signal from the scan before it."""

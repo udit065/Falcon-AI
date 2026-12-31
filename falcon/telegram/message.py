@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import datetime
 from html import escape
 
 from falcon.contracts import Component, Decision, Signal
@@ -82,6 +83,16 @@ def text(signal: Signal, max_lines: int = 5, made_up: bool = False) -> str:
     out += _listed("Forget it if", signal.invalidation, max_lines)
     out.append(f"\n{_times(signal)}\nPaper trade only. Falcon places no orders.")
     return "\n".join(out)
+
+
+def old_news(as_of: datetime, blocked: int) -> str:
+    """Otherwise a quiet phone would look as if the scan had found nothing."""
+    stocks = "1 stock was" if blocked == 1 else f"{blocked} stocks were"
+    return (
+        "<b>⚠️ This scan is not complete: its news was too old</b>\n"
+        f"Scan of {when(as_of)} IST. {stocks} blocked because the news was looked up too long "
+        "ago, so good setups may be missing from this scan."
+    )
 
 
 def fitted(signal: Signal, max_lines: int = 5, made_up: bool = False) -> str:

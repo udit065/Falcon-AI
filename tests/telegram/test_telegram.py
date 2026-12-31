@@ -196,6 +196,32 @@ def test_after_the_close_an_alert_says_so_and_names_no_end():
     assert "closing prices" not in fitted(signal())
 
 
+def test_a_scan_with_old_news_says_so_instead_of_staying_silent(db, tmp_path):
+    old = "Blocked by stale_data (TRAP): News about AAA was last looked up on 31 Dec at 15:39."
+    late = NOON.replace(hour=17, minute=50)
+    for symbol, why in (("AAA", old), ("BBB", old), ("CCC", "The score is too low.")):
+        ScanStore(db).save(signal(symbol, Decision.NO_TRADE, late, plan=None, reasons=(why,)))
+    chat = Chat(httpx.ConnectError("no network"))
+    run = alerts(db, tmp_path, chat, late, include_watch=True)
+    assert run.send() == 0  # The scan may still be running.
+    with pytest.raises(TelegramError):
+        run.send()
+    assert [run.send(), run.send()] == [1, 0]
+    assert "news was too old" in chat.texts[-1] and "2 stocks were blocked" in chat.texts[-1]
+    again = alerts(db, tmp_path, Chat(), late, include_watch=True)
+    assert [again.send(), again.send()] == [0, 0]
+    (tmp_path / "sent.json").unlink()
+    tomorrow = alerts(db, tmp_path, Chat(), late + timedelta(hours=14))
+    assert [tomorrow.send(), tomorrow.send()] == [0, 0]
+
+
+def test_a_scan_blocked_for_other_reasons_sends_no_warning(db, tmp_path):
+    results = "Blocked by stale_data (TRAP): Company results are old (newest: Jun 2025)."
+    ScanStore(db).save(signal(decision=Decision.NO_TRADE, plan=None, reasons=(results,)))
+    run = alerts(db, tmp_path, Chat(), include_watch=True)
+    assert [run.send(), run.send(), run.send()] == [0, 0, 0]
+
+
 def test_real_risks_come_before_gaps_in_the_data():
     gaps = (
         "price_momentum: 1h candles: 69 bars missing inside sessions",

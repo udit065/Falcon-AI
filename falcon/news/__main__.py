@@ -12,7 +12,7 @@ from __future__ import annotations
 import argparse
 import sys
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from falcon.contracts import Stock
 from falcon.core.clock import IST, now
@@ -122,7 +122,8 @@ def main(arguments: list[str] | None = None) -> int:
         if options.command == "show":
             return show(DbMarketData(engine, config), options.symbol)
         log = QualityLog(session_factory(engine))
-        client, web = UpstoxClient(config, log), PublicWeb(ENGINE.config.request_timeout_seconds)
+        client = UpstoxClient(config, log, first=True)  # Scans wait for it.
+        web = PublicWeb(ENGINE.config.request_timeout_seconds)
         store = ExternalStore(engine, config, log)
         while True:
             keys = stock_keys(engine)
@@ -132,7 +133,7 @@ def main(arguments: list[str] | None = None) -> int:
             log.flush()
             if options.command == "refresh":
                 return 0 if all(good) else 1
-            time.sleep(ENGINE.config.refresh_minutes * 60)
+            _wait_until(now() + timedelta(minutes=ENGINE.config.refresh_minutes))
     except SafetyViolation as error:
         print(error, file=sys.stderr)
         return 2
@@ -143,6 +144,12 @@ def main(arguments: list[str] | None = None) -> int:
             if thing is not None:
                 thing.close()
         engine.dispose()
+
+
+def _wait_until(moment: datetime) -> None:
+    """In short steps: one long sleep can stand still while the computer sleeps."""
+    while (left := (moment - now()).total_seconds()) > 0:
+        time.sleep(min(left, 30))
 
 
 def stock_keys(engine) -> dict[str, str]:
