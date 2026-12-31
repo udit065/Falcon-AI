@@ -28,6 +28,7 @@ _LIVE_WINDOW = 900.0
 _PROOF = 1.2  # Clearly above Upstox's own limit, which is a little above ours.
 _TELL_AFTER = 30.0  # A shorter wait is not worth a message.
 _DAY_FROM, _DAY_UNTIL = clock_time(8, 15), clock_time(16, 0)
+_FIRST = 2  # in the column `live`, where 1 is `live` and 0 all other programs
 _JOINED_FOR = 7 * 86_400.0
 _LOOK_AGAIN = 60.0  # `live` may stop during a long wait, which frees its share.
 
@@ -85,7 +86,9 @@ class SharedRateLimiter(RateLimiter):
     `background` and `beside_live` cap what all programs other than `live` may send in the
     longest window, without and with `live` running, so that a long download cannot stop
     the live prices. `market_closed` replaces `background` on nights and weekends, and ends
-    early enough that the longest window is free again when the market opens. If the file
+    early enough that the longest window is free again when the market opens. `first` is for
+    a few requests that a scan waits for, such as the news: they are not capped, and while
+    one waits, every program but `live` lets it go ahead. If the file
     cannot be used, each process counts for itself.
     """
 
@@ -95,6 +98,7 @@ class SharedRateLimiter(RateLimiter):
         limits: Sequence[tuple[int, float]],
         *,
         live: bool,
+        first: bool = False,
         background: int,
         beside_live: int,
         market_closed: int | None = None,
@@ -105,6 +109,7 @@ class SharedRateLimiter(RateLimiter):
         self._own_past = RateLimiter(limits, clock, sleep)
         self._path = path
         self._live = live
+        self._first = first
         self._background = background
         self._beside_live = beside_live
         self._market_closed = background if market_closed is None else market_closed
@@ -234,7 +239,13 @@ class SharedRateLimiter(RateLimiter):
         wait = self._tidy(db, current)
         for count, seconds in self._limits:
             wait = max(wait, self._wait(db, current, count, seconds, "sent"))
+        if self._first:
+            return self._reserve_first(db, current, wait)
         if not self._live:
+            ahead = db.execute("SELECT until FROM state WHERE name = 'first'").fetchone()
+            # A time far ahead is from before the clock was set back.
+            if ahead and current < ahead[0] <= current + 2 * _LOOK_AGAIN:
+                wait = max(wait, ahead[0] - current)
             newest = db.execute("SELECT max(at) FROM sent WHERE live = 1").fetchone()[0]
             running = newest is not None and current - newest < _LIVE_WINDOW
             alone = self._market_closed if _market_closed(current) else self._background
@@ -245,3 +256,13 @@ class SharedRateLimiter(RateLimiter):
             return wait
         db.execute("INSERT INTO sent VALUES (?, ?)", (current, int(self._live)))
         return 0.0
+
+    @staticmethod
+    def _reserve_first(db: sqlite3.Connection, current: float, wait: float) -> float:
+        db.execute("DELETE FROM state WHERE name = 'first'")
+        if wait > 0:  # Short, and renewed at each look, in case this program is stopped.
+            until = current + min(wait, _LOOK_AGAIN) + 2
+            db.execute("INSERT INTO state VALUES ('first', ?)", (until,))
+        else:
+            db.execute("INSERT INTO sent VALUES (?, ?)", (current, _FIRST))
+        return wait

@@ -9,7 +9,7 @@ A day, in Indian time, when the window stays open:
     from 06:15  today's stock list, foreign markets, and price history that is missing
     09:00       live prices start, once the history of the stocks is in
     09:25       the first scan, then one every ten minutes until 15:25
-    15:50       the day's final prices, a closing scan, events, company results
+    15:50       the day's final prices, the news once more, a closing scan, events, results
     19:30       investors' numbers
 
 Started later, it first catches up, and scans ten minutes after live prices began.
@@ -24,6 +24,7 @@ import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
+from enum import Enum
 from pathlib import Path
 from typing import Protocol
 
@@ -46,8 +47,17 @@ RETRY = timedelta(minutes=30)
 HISTORY_REQUESTS = 4  # for each instrument that is only a few days behind
 REQUESTS = 1400  # in 30 minutes, for everything but the live prices (config/data.yaml)
 REQUESTS_A_MINUTE = 300  # provisional: with the time to store the answers
+NEWS_WAIT = timedelta(minutes=30)  # provisional: then the closing scan runs with old news
+NEWS_AGAIN = timedelta(minutes=5)
+NEWS_JOB = "closing-news"  # Its log is not that of the service.
 ENDED = "the Upstox token has ended"  # What to do about it is in data/token.py.
 SCAN = ("falcon.pipeline", "scan", "--top", "0")
+
+
+class News(Enum):
+    FRESH = "fresh"
+    SOON = "soon"  # Looked up, but only the next five-minute mark is late enough to see it.
+    OLD = "old"
 
 
 class Running(Protocol):
@@ -61,6 +71,7 @@ class Facts(Protocol):
     def late(self, day: date) -> tuple[list[str], list[str]]: ...
     def prices_fresh(self, moment: datetime) -> bool: ...
     def has_scan(self) -> bool: ...
+    def news(self, moment: datetime) -> News: ...
 
 
 class Tell(Protocol):
@@ -157,6 +168,10 @@ class Day:
         self._waiting = False
         self._has_list = False
         self._again: dict[str, datetime] = {}  # When to try failed work again.
+        self._news_for: date | None = None  # The closing scan that waits for fresh news.
+        self._news_waited = timedelta()
+        self._news_look: datetime | None = None  # When to look at the stored news again.
+        self._ticked: datetime | None = None
         self._checked: datetime | None = None  # When live prices were last looked for.
         self._flowing: bool | None = None
         self._made_up = dashboard and not facts.has_scan()  # What the dashboard shows.
@@ -166,10 +181,12 @@ class Day:
         """Whether the computer must stay awake: on market days until the day's data is in.
         A computer that a timer woke would otherwise sleep again after two minutes."""
         market_day = moment.weekday() < 5 and LIST_READY <= moment.time() < CLOSED
-        return self._job is not None or (self._prices and market_day)
+        waiting = self._job is not None or self._news_for is not None
+        return waiting or (self._prices and market_day)
 
     def tick(self, moment: datetime) -> None:
         """Called every few seconds."""
+        self._count_wait(moment)
         self._finish_job(moment)
         for name, service in self._services.items():
             self._keep(name, service, moment)
@@ -291,10 +308,23 @@ class Day:
 
     # Jobs
 
+    def _count_wait(self, moment: datetime) -> None:
+        """Time in which the computer slept does not count: nothing could be looked up then."""
+        passed = moment - (self._ticked or moment)
+        self._ticked = moment
+        if self._news_for is None:
+            return
+        self._news_waited += max(min(passed, timedelta(minutes=1)), timedelta())
+        if self._job and self._job[0].name == NEWS_JOB and self._news_waited >= NEWS_WAIT:
+            self._job[1].stop()
+
     def _finish_job(self, moment: datetime) -> None:
         if self._job is None or self._job[1].code() is None:
             return
         (job, program), self._job = self._job, None
+        if job.name == NEWS_JOB:  # Whether it helped is read from the database.
+            self._again[NEWS_JOB] = moment + NEWS_AGAIN
+            return
         good = program.code() in (0, 1)  # 1: a part failed, such as one stock. The rest is stored.
         soon = moment.weekday() < 5 and QUIET_UNTIL <= moment.time() < CLOSED
         if job.mark == "stocks" or (job.mark == "history" and (good or soon)):
@@ -410,8 +440,9 @@ class Day:
         quiet = moment.weekday() >= 5 or clock >= CLOSED or clock < QUIET_UNTIL
         if not quiet or self._done["history"] != day:
             return None
+        if self._done["closing"] != day and moment >= self._again.get("closing", moment):
+            return self._closing(moment, day)
         work = [
-            Job("scan", SCAN, "Scanning on closing prices.", "closing", day),
             Job("events", ("falcon.events", "refresh"), "Looking up company events.",
                 "events", day),
             Job("results", ("falcon.fundamentals", "refresh"), "Looking up company results.",
@@ -426,6 +457,28 @@ class Day:
             if self._done[job.mark] != day and moment >= self._again.get(job.mark, moment):
                 return job
         return None
+
+    def _closing(self, moment: datetime, day: date) -> Job | None:
+        """The closing scan, once the news is fresh. The news program stopped with the market,
+        and old news blocks every stock, which would look as if nothing was found."""
+        if self._news_for != day:
+            self._news_for, self._news_waited = day, timedelta()
+            self._news_look = moment
+        if moment < self._news_look:
+            return None
+        state, over = self._facts.news(moment), self._news_waited >= NEWS_WAIT
+        if state is News.FRESH or (state is News.OLD and over):
+            if state is News.OLD:
+                self._say("PROBLEM: the news could not be looked up, so the closing scan uses old "
+                          "news and may miss setups. The reason is in "
+                          f"var\\logs\\{NEWS_JOB}.log.")  # fmt: skip
+            self._news_for = None
+            return Job("scan", SCAN, "Scanning on closing prices.", "closing", day)
+        if state is News.SOON or moment < self._again.get(NEWS_JOB, moment):
+            self._news_look = moment + timedelta(seconds=20)
+            return None
+        say = "" if self._news_waited else "Looking up the news for the closing scan."
+        return Job(NEWS_JOB, ("falcon.news", "refresh"), say, NEWS_JOB, day)
 
 
 def _minutes(keys: Sequence[str]) -> float:

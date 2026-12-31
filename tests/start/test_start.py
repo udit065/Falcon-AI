@@ -11,10 +11,13 @@ import pytest
 
 from falcon.core.clock import IST
 from falcon.core.db import CandleRow, UniverseMember, create_all, make_engine, session_factory
+from falcon.data.config import load as load_data
+from falcon.data.external import ExternalStore
+from falcon.data.quality import QualityLog
 from falcon.start import __main__ as start_program
 from falcon.start.__main__ import write_env
 from falcon.start.config import StartConfig, load
-from falcon.start.day import Day, Done, last_finished
+from falcon.start.day import NEWS_JOB, Day, Done, News, last_finished
 from falcon.start.notices import Notices
 from falcon.start.processes import Program, battery, only_one
 from falcon.start.stored import Stored
@@ -38,6 +41,7 @@ class World:
         self.listed = self.moment.date() - timedelta(days=3)
         self.fresh, self.scan_stored = True, True
         self.done_history = None
+        self.news_at = start  # When the news was last looked up.
         self.log, self.said = [], []
         self.running = {}
         self.phone = []
@@ -62,11 +66,18 @@ class World:
     def has_scan(self):
         return self.scan_stored
 
+    def news(self, moment):
+        if moment - self.news_at > timedelta(minutes=110):
+            return News.OLD
+        mark = moment.replace(minute=moment.minute // 5 * 5, second=0)
+        return News.FRESH if self.news_at <= mark else News.SOON
+
     def run(self, name, arguments, keep_log=False):
         world = self
         started = self.moment
         self.log.append((f"{started:%H:%M}", name, len(arguments)))
-        lasts = self.minutes.get(name, 2 if name in ("scan", "list", "world", "history") else None)
+        short = ("scan", "list", "world", "history", NEWS_JOB)
+        lasts = self.minutes.get(name, 2 if name in short else None)
         code = self.codes.get(name, 0)
 
         class Running:
@@ -76,6 +87,8 @@ class World:
                 if self.stopped:
                     return -1
                 over = lasts is not None and world.moment >= started + timedelta(minutes=lasts)
+                if over and name == NEWS_JOB and code == 0:
+                    world.news_at = world.moment
                 return code if over else None
 
             def lines(self):
@@ -113,6 +126,7 @@ def test_a_whole_day(tmp_path):
     scans = world.times("scan")
     assert scans[1:4] == ["09:25", "09:35", "09:45"] and scans[-2] == "15:25"
     assert len(scans) == 39  # 37 in market hours, one on Friday's and one on today's closing prices
+    assert "15:50" < world.times(NEWS_JOB)[-1] < scans[-1]
     assert world.times("history")[1] == "15:50" < scans[-1] < world.times("events")[1]
     assert world.times("investors")[1:] == ["19:30"]
     assert world.times("stop live") == ["15:50"]
@@ -160,6 +174,47 @@ def test_the_weekend_catches_up_once_and_has_no_market_programs(tmp_path):
     assert names == [
         "dashboard", "alerts", "history", "scan", "events", "results", "investors",
     ]  # fmt: skip
+
+
+def evening(tmp_path, clock, **options):
+    """The news was last looked up at 15:39, just before its program ended with the market."""
+    options["minutes"] = SHORT | options.get("minutes", {})
+    world = World(tmp_path, at(clock), **options)
+    world.listed, world.news_at = MONDAY, at("15:39")
+    return world
+
+
+def test_the_closing_scan_waits_for_fresh_news_also_after_a_sleep(tmp_path):
+    world = evening(tmp_path, "15:51", minutes={"history": 118}).until("16:15")
+    world.moment = at("17:20")  # The laptop slept.
+    world.until("18:30")
+    assert world.times(NEWS_JOB) == ["17:49"]
+    # The news came at 17:51. A scan at 17:52 would take the time 17:50 and not see it.
+    assert world.times("scan") == ["17:55"]
+    assert not any("PROBLEM" in text for text in world.said)
+
+
+def test_recent_news_is_not_looked_up_again(tmp_path):
+    world = evening(tmp_path, "15:51").until("17:00")
+    assert world.times(NEWS_JOB) == [] and world.times("scan") == ["15:53"]
+
+
+def test_without_news_the_closing_scan_runs_after_a_while_and_says_so(tmp_path):
+    world = evening(tmp_path, "18:00", codes={NEWS_JOB: 1}).until("19:00")
+    assert 4 <= len(world.times(NEWS_JOB)) <= 6
+    assert ["18:30" <= x <= "18:35" for x in world.times("scan")] == [True]
+    assert sum("uses old news" in text for text in world.said) == 1
+    assert world.times("events") and not world.day.busy(world.moment)
+
+
+def test_a_stuck_news_look_up_is_stopped_but_sleep_does_not_count(tmp_path):
+    world = evening(tmp_path, "18:00", minutes={NEWS_JOB: 500}).until("18:20")
+    world.moment = at("21:00")  # The laptop slept.
+    world.until("21:05")
+    assert world.day.busy(world.moment) and world.times("scan") == []
+    world.until("21:30")
+    assert len(world.times(f"stop {NEWS_JOB}")) == 1
+    assert ["21:10" <= x <= "21:15" for x in world.times("scan")] == [True]
 
 
 def test_failed_work_waits_before_the_next_try_and_does_not_stop_the_rest(tmp_path):
@@ -331,6 +386,39 @@ def test_what_the_database_has(tmp_path, monkeypatch):
     assert stored.list_day() == MONDAY and not stored.has_scan()
     assert stored.prices_fresh(at("10:10")) and not stored.prices_fresh(at("10:16"))
     stored.close()
+
+
+def test_a_scan_sees_only_news_from_before_its_five_minute_mark(tmp_path, monkeypatch):
+    url = f"sqlite:///{tmp_path / 'x.sqlite'}"
+    monkeypatch.setenv("DATABASE_URL", url)
+    engine = make_engine(url)
+    create_all(engine)
+    seen = at("08:00")
+    with session_factory(engine).begin() as session:
+        for name in "AB":
+            session.add(
+                UniverseMember(trade_date=MONDAY, symbol=name, instrument_key=f"NSE_EQ|{name}",
+                               eligible=True, reason=None, source="x", data_ts=seen,
+                               received_ts=seen, status="VALID")
+            )  # fmt: skip
+
+    def look(clock, *about):
+        log = QualityLog(session_factory(engine))
+        store = ExternalStore(engine, load_data(), log, lambda: at(clock))
+        for kind, symbol in about:
+            store.save(kind, symbol, [])
+
+    everything = (("world_news", None), ("news", "A"), ("news", "B"))
+    stored = Stored()
+    assert stored.news(at("15:50")) is News.OLD
+    look("15:39", *everything)
+    assert stored.news(at("15:50")) is News.FRESH and stored.news(at("17:50")) is News.OLD
+    look("17:52", *everything[:2])
+    assert stored.news(at("17:53")) is News.OLD  # One stock is missing.
+    look("17:52", everything[2])
+    assert stored.news(at("17:53")) is News.SOON and stored.news(at("17:55")) is News.FRESH
+    stored.close()
+    engine.dispose()
 
 
 def test_a_program_is_logged_and_stopped(tmp_path, monkeypatch):

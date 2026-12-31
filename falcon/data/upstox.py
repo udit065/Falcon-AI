@@ -81,6 +81,7 @@ class UpstoxClient:
         transport: httpx.BaseTransport | None = None,
         limiter: RateLimiter | None = None,
         live: bool = False,
+        first: bool = False,
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], datetime] = now,
     ) -> None:
@@ -101,7 +102,7 @@ class UpstoxClient:
         )
         if limiter is None and transport is None:
             limiter = SharedRateLimiter(
-                REQUEST_COUNT, limits, live=live,
+                REQUEST_COUNT, limits, live=live, first=first,
                 background=config.background_requests_per_30_minutes,
                 beside_live=config.background_requests_beside_live,
                 market_closed=config.background_requests_market_closed,

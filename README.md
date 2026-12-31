@@ -113,7 +113,7 @@ python -m falcon.news show                # world stories that count now, and th
 python -m falcon.news show TCS            # everything that counts for one stock
 ```
 
-Foreign closes and company news need the Upstox token; the rest comes from public sites. Which sites, and why others are left out, is in [the list of sources](docs/DATA_SOURCES.md). News is sorted by fixed word lists in `config/news.yaml`, so it can misread a headline. Without a look in the last two hours its answer is STALE and adds nothing to the score.
+Foreign closes and company news need the Upstox token; the rest comes from public sites. Which sites, and why others are left out, is in [the list of sources](docs/DATA_SOURCES.md). News is sorted by fixed word lists in `config/news.yaml`, so it can misread a headline. Without a look in the last two hours its answer is STALE, and stocks are blocked for it. So the closing scan first looks the news up again and waits up to 30 minutes for it. If that fails, it runs all the same, and the dashboard and Telegram say that its news was too old. The news goes ahead of all downloads in the shared request limit.
 
 ## Trade on paper
 

@@ -34,11 +34,11 @@ def program(tmp_path, clock):
     """Makes the limiter of one more running program."""
     made = []
 
-    def make(live=False, limits=LIMITS):
+    def make(live=False, limits=LIMITS, first=False):
         made.append(
             SharedRateLimiter(
-                tmp_path / "var" / "count.sqlite", limits, live=live, background=1400,
-                beside_live=600, clock=clock, sleep=clock.sleep,
+                tmp_path / "var" / "count.sqlite", limits, live=live, first=first,
+                background=1400, beside_live=600, clock=clock, sleep=clock.sleep,
             )
         )  # fmt: skip
         return made[-1]
@@ -79,6 +79,34 @@ def test_a_download_beside_live_gets_less_until_live_stops(program, clock):
     assert send(history, clock, 600)[-1] - start < 120
     # Live is silent from here on, so its share is free after a quarter of an hour.
     assert 890 < send(history, clock, 1)[0] - start < 1000
+
+
+def test_the_news_does_not_wait_for_a_download(program, clock):
+    download, news = program(), program(first=True)
+    send(download, clock, 1400)
+    start = clock.now
+    assert send(news, clock, 60)[-1] - start < 60
+    assert send(download, clock, 1)[0] - start > 1000  # Still capped as if `live` were off.
+
+
+def test_a_download_lets_waiting_news_go_first(program, clock):
+    limits = ((10, 600),)
+    download, news = program(limits=limits), program(limits=limits, first=True)
+
+    def ask(limiter):
+        return limiter._shared(limiter._reserve)
+
+    send(download, clock, 10)
+    clock.now += 595
+    assert ask(news) > 0
+    clock.now += 5.5  # Room is free, but the news has not looked again yet.
+    assert ask(download) > 0
+    assert ask(news) == 0 and ask(download) == 0
+    send(download, clock, 8)
+    clock.now += 595
+    assert ask(news) > 0
+    clock.now += 100  # The news was stopped while it waited, which blocks nobody for long.
+    assert ask(download) == 0
 
 
 @pytest.fixture

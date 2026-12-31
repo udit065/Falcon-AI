@@ -6,7 +6,8 @@ requests_per_minute: 450
 requests_per_30_minutes: 1900
 # Upstox counts per token, so all running Falcon programs share one count, kept in
 # var/upstox_requests.sqlite. Programs other than `falcon.data live` may together use this much
-# of the 30-minute limit, so that a long download cannot hold up the live prices.
+# of the 30-minute limit, so that a long download cannot hold up the live prices. The few
+# requests of `falcon.news` are not capped and go first, because scans need fresh news.
 background_requests_per_30_minutes: 1400 # provisional
 # Requests for expired contracts have a count of their own, up to the next number: always while
 # the market is closed, and by day once that was seen to hold (falcon/data/ratelimit.py).

@@ -17,14 +17,17 @@ from pathlib import Path
 
 from falcon.contracts import Decision, Signal
 from falcon.core.clock import IST, now
+from falcon.dashboard import views
 from falcon.dashboard.read import Reader, made_up
+from falcon.data.sessions import market_open
 from falcon.telegram.client import Telegram, TelegramError
 from falcon.telegram.config import TelegramConfig
-from falcon.telegram.message import fitted, watch_list
+from falcon.telegram.message import fitted, old_news, watch_list
 
 log = logging.getLogger(__name__)
 LOOK_BACK = timedelta(days=1)  # no signal is valid for longer
 KEEP = timedelta(days=30)
+WARN_WITHIN = timedelta(hours=1)  # A warning about an older scan helps nobody.
 
 
 class Sent:
@@ -73,6 +76,7 @@ class Alerts:
         self._config = config
         self._clock = clock
         self._progress: tuple[datetime | None, int] | None = None
+        self._checked: datetime | None = None  # The last scan whose news was checked.
 
     def due(self) -> list[Signal]:
         moment = self._clock()
@@ -103,13 +107,28 @@ class Alerts:
                 watch[signal.as_of].append(signal)
             else:
                 messages.append((fitted(signal, self._config.max_lines), [signal]))
-        if self._scan_ended():
+        ended = self._scan_ended()
+        if ended:
             for found in watch.values():
                 messages += watch_list(found)
         for text, signals in messages:
             self._telegram.send(text)
             self._sent.add([key(s) for s in signals], self._clock())
-        return len(messages)
+        return len(messages) + (ended and self._warn_of_old_news())
+
+    def _warn_of_old_news(self) -> int:
+        """At most once a day for the scans in market hours, and once for the closing scan."""
+        as_of, moment = self._progress[0], self._clock()
+        if as_of == self._checked or moment - as_of > WARN_WITHIN:
+            return 0
+        mark = f"OLD NEWS|{as_of.astimezone(IST).date()}|{market_open(as_of)}"
+        blocked = views.old_news(self._reader.reasons(as_of))
+        warn = blocked > 0 and mark not in self._sent
+        if warn:
+            self._telegram.send(old_news(as_of, blocked))
+            self._sent.add([mark], moment)
+        self._checked = as_of
+        return int(warn)
 
     def _scan_ended(self) -> bool:
         """A scan stores its stocks one by one, so it has ended when no more were added."""

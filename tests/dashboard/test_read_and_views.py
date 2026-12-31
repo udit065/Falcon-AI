@@ -10,6 +10,7 @@ from falcon.contracts import (
     DataStatus,
     Decision,
     Evidence,
+    OptionType,
     PortfolioRisk,
     Probability,
     Provenance,
@@ -29,9 +30,12 @@ from falcon.core.db import (
 )
 from falcon.dashboard import outside, views
 from falcon.dashboard.read import Reader, made_up
+from falcon.news import ENGINE as NEWS
 from falcon.pipeline.store import ScanStore, signal_id
 from falcon.risk import RiskStore
 from falcon.risk.config import load as load_risk
+from falcon.testing import FakeMarket, WithExternal
+from falcon.traps import DETECTOR
 
 NOON = datetime(2026, 12, 28, 12, 0, tzinfo=IST)
 
@@ -297,3 +301,19 @@ def test_engine_names_become_words_only_as_labels():
     assert views.readable("price_momentum: up") == "Price momentum: up"
     assert views.readable("By fake_breakout (TRAP): x") == "By fake breakout (TRAP): x"
     assert views.readable("The regime changed") == "The regime changed"
+
+
+@pytest.mark.parametrize("ages, about", [((200, 5), "News about TCS"), ((5, 200), "World news")])
+def test_a_stock_blocked_for_old_news_is_recognised_in_the_engines_own_words(ages, about):
+    checked = {
+        key: NOON - timedelta(minutes=age)
+        for key, age in zip((("news", "TCS"), ("world_news", None)), ages, strict=True)
+    }
+    market = WithExternal(FakeMarket("TCS", days=30), [], checked)
+    told = NEWS.evaluate(market.stock, NOON, market, market)
+    report = DETECTOR.check(market.stock, OptionType.CE, NOON, market, evidence=told)
+    # As the decision engine writes it.
+    reasons = [f"Blocked by {f.kind} ({f.state}): {f.detail}" for f in report.blockers]
+    assert any(about in r for r in reasons) and views.old_news([reasons, ["x"], []]) == 1
+    results = "Blocked by stale_data (TRAP): Company results are old (newest: Jun 2025)."
+    assert views.old_news([[results]]) == 0
