@@ -52,6 +52,7 @@ from falcon.data.past import SOURCE, pack, unpack
 from falcon.data.quality import candle_problem
 from falcon.data.sessions import at, known_at
 from falcon.data.upstox import UpstoxAuthError, UpstoxClient, UpstoxError, UpstoxUnavailable
+from falcon.start.day import Done
 from falcon.universe.instruments import SOURCE as LISTED
 
 BENCHMARK = "NSE_INDEX|Nifty 50"
@@ -67,6 +68,7 @@ STEADY = 0.06
 LOW_BATTERY = 25
 LOW_DISK = 3 * 2**30
 WAIT_SECONDS, WAITS = 60, 30
+PRICES_DAYS = 7  # A stock's loaded prices are looked at again after this, to notice a split.
 
 
 class Stopped(RuntimeError):
@@ -406,7 +408,14 @@ class PastLoader:
         wanted = [k for s, (k, own) in stocks.items() if own[-1] >= first]
         keys = [k for k in dict.fromkeys([*self._context, *wanted])]
         self._say(f"Step 2 of 3: prices of {len(keys)} stocks and indices.")
+        # Some days never come, and asking for them again took an hour after each restart.
+        done = Done(Path("var") / "past_prices.json")
         for count, key in enumerate(keys, 1):
+            mark = f"{key} from {first}"
+            asked = done[mark]
+            if asked and self.today - asked < timedelta(days=PRICES_DAYS) and self._priced(key):
+                continue
+            failed = False
             for timeframe in (Timeframe.D1, Timeframe.M5):
                 if timeframe is Timeframe.M5 and not history.missing_days(key):
                     continue
@@ -415,9 +424,20 @@ class PastLoader:
                 except UpstoxAuthError:
                     raise
                 except UpstoxError as error:
+                    failed = True
                     self._say(f"  {key}: failed ({error})")
+            if not failed:
+                done[mark] = self.today
             if count % 10 == 0 or count == len(keys):
                 self._say(f"  {count} of {len(keys)} done")
+
+    def _priced(self, key: str) -> bool:
+        """The marks are in a file, which may be older than an emptied or restored database."""
+        with self._sessions() as session:
+            five = select(CandleRow.start).where(
+                CandleRow.instrument_key == key, CandleRow.timeframe == Timeframe.M5.value
+            )
+            return session.scalar(five.limit(1)) is not None
 
     def forget_split(self, stocks: dict[str, tuple[str, list[date]]]) -> None:
         """A split since the last run moved the stock's past prices, so its contracts, which were
@@ -533,6 +553,7 @@ class PastLoader:
             detail["still_listed"] = True
         by: Fraction | None = Fraction(1)
         futures = [c for c in contracts if c.kind == "FUT"]
+        daily = None
         if futures and not still_listed:
             daily = self._fetch(
                 futures[0], Timeframe.D1, expiry - timedelta(days=FUTURES_DAYS), expiry
@@ -551,9 +572,9 @@ class PastLoader:
             span = [b for b in stock if b.start.date() >= begins]
             wanted = near_strikes(contracts, span)
             loaded = traded = refused = 0
-            for contract in [c for c in contracts if c.kind == "FUT"]:
+            for number, contract in enumerate(c for c in contracts if c.kind == "FUT"):
                 back = expiry - timedelta(days=FUTURES_DAYS)
-                self._load(contract, Timeframe.D1, back, by)
+                self._load(contract, Timeframe.D1, back, by, daily if number == 0 else None)
                 self._load(contract, Timeframe.M5, back, by)
             for contract in wanted:
                 bars, problem = self._load(contract, Timeframe.M5, begins, by)
@@ -653,8 +674,9 @@ class PastLoader:
             )  # fmt: skip
 
     def _load(
-        self, contract: Contract, timeframe: Timeframe, first: date, by: Fraction
-    ) -> tuple[int, str | None]:
+        self, contract: Contract, timeframe: Timeframe, first: date, by: Fraction,
+        fetched: list[Candle] | None = None,
+    ) -> tuple[int, str | None]:  # fmt: skip
         """Loads one contract unless that was done before. Returns its bars and any problem."""
         key = contract.instrument_key
         with self._sessions() as session:
@@ -664,9 +686,10 @@ class PastLoader:
             known = session.execute(query).one_or_none()
         if known is not None:
             return known.bars, known.problem
-        candles, problem = [], None
+        candles, problem = fetched or [], None
         try:
-            candles = self._fetch(contract, timeframe, first, contract.expiry)
+            if fetched is None:
+                candles = self._fetch(contract, timeframe, first, contract.expiry)
         except UpstoxAuthError:
             raise
         except UpstoxError as error:

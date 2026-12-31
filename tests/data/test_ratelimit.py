@@ -1,6 +1,7 @@
 import logging
 import subprocess
 import sys
+from datetime import datetime
 
 import httpx
 import pytest
@@ -78,6 +79,23 @@ def test_a_download_beside_live_gets_less_until_live_stops(program, clock):
     assert send(history, clock, 600)[-1] - start < 120
     # Live is silent from here on, so its share is free after a quarter of an hour.
     assert 890 < send(history, clock, 1)[0] - start < 1000
+
+
+@pytest.mark.parametrize(
+    "when, allowed",
+    [("2026-12-30 08:14", 1800), ("2026-12-30 08:15", 1400), ("2026-12-30 15:59", 1400),
+     ("2026-12-30 16:00", 1800), ("2027-01-02 11:00", 1800)],
+)  # fmt: skip
+def test_a_download_is_faster_while_the_market_is_closed(tmp_path, clock, when, allowed):
+    clock.now = datetime.fromisoformat(f"{when}+05:30").timestamp()
+    limiter = SharedRateLimiter(
+        tmp_path / "count.sqlite", ((1900, 1800),), live=False, background=1400, beside_live=600,
+        market_closed=1800, clock=clock, sleep=clock.sleep,
+    )  # fmt: skip
+    start = clock.now
+    times = send(limiter, clock, allowed + 1)
+    limiter.close()
+    assert times[allowed - 1] == start and times[allowed] > start
 
 
 def test_too_many_requests_holds_back_the_others(program, clock):
