@@ -9,10 +9,11 @@ import sqlite3
 import subprocess
 from datetime import date, datetime, timedelta
 from fractions import Fraction
+from pathlib import Path
 
 import httpx
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import OperationalError
 
 from falcon.backtest import backup as backups
@@ -30,8 +31,8 @@ from falcon.backtest.past import test_stocks as select_stocks
 from falcon.backtest.trades import _grid
 from falcon.contracts import Candle, Timeframe
 from falcon.core.clock import IST
-from falcon.core.db import Contract as ContractRow
 from falcon.core.db import (
+    CandleRow,
     PastBarsRow,
     PastExpiryRow,
     UniverseMember,
@@ -39,6 +40,7 @@ from falcon.core.db import (
     make_engine,
     session_factory,
 )
+from falcon.core.db import Contract as ContractRow
 from falcon.data.config import DataConfig
 from falcon.data.history import History
 from falcon.data.market import DbMarketData
@@ -310,6 +312,21 @@ def test_a_second_run_asks_for_no_contract_again(desk):
     assert desk.rows(select(func.count()).select_from(PastBarsRow)) == count
 
 
+def test_a_restart_does_not_ask_for_the_same_prices_again(desk):
+    desk.load()
+    prices = [p for p in desk.upstox.asked if "/v3/historical-candle/NSE_EQ" in p]
+    futures = [p for p in desk.upstox.asked if "FUT" in p and "/day/" in p]
+    assert prices and len(futures) == len(set(futures))
+    desk.upstox.asked.clear()
+    desk.load()
+    assert not [p for p in desk.upstox.asked if "/v3/historical-candle/NSE_EQ" in p]
+    # The marks say nothing about another database.
+    with desk.sessions.begin() as session:
+        session.execute(delete(CandleRow).where(CandleRow.timeframe == "5m"))
+    desk.load()
+    assert [p for p in desk.upstox.asked if "/v3/historical-candle/NSE_EQ" in p]
+
+
 def test_goes_on_where_it_was_stopped(desk):
     def full_battery_until_october(path):
         if "27-10-2026" in path and "5minute" in path:
@@ -364,6 +381,7 @@ def test_contracts_from_before_a_split_are_rescaled(desk):
 def test_contracts_are_loaded_again_after_a_later_split(desk):
     desk.load()
     desk.upstox.split = {KEYS["STAYS"]: 2}
+    Path("var/past_prices.json").unlink()  # As a week later.
     desk.load()
     assert any("STAYS was split" in line for line in desk.said)
     strikes = desk.rows(

@@ -9,14 +9,24 @@ import time
 from collections import deque
 from collections.abc import Callable, Sequence
 from contextlib import suppress
+from datetime import datetime
+from datetime import time as clock_time
 from pathlib import Path
+
+from falcon.core.clock import IST
 
 log = logging.getLogger(__name__)
 
 # `live` reads the option chains every ten minutes, so silence this long means it has stopped.
 _LIVE_WINDOW = 900.0
 _TELL_AFTER = 30.0  # A shorter wait is not worth a message.
+_DAY_FROM, _DAY_UNTIL = clock_time(8, 15), clock_time(16, 0)
 _LOOK_AGAIN = 60.0  # `live` may stop during a long wait, which frees its share.
+
+
+def _market_closed(moment: float) -> bool:
+    local = datetime.fromtimestamp(moment, IST)
+    return local.weekday() >= 5 or not _DAY_FROM <= local.time() < _DAY_UNTIL
 
 
 class RateLimiter:
@@ -65,7 +75,9 @@ class SharedRateLimiter(RateLimiter):
 
     `background` and `beside_live` cap what all programs other than `live` may send in the
     longest window, without and with `live` running, so that a long download cannot stop
-    the live prices. If the file cannot be used, each process counts for itself.
+    the live prices. `market_closed` replaces `background` on nights and weekends, and ends
+    early enough that the longest window is free again when the market opens. If the file
+    cannot be used, each process counts for itself.
     """
 
     def __init__(
@@ -76,6 +88,7 @@ class SharedRateLimiter(RateLimiter):
         live: bool,
         background: int,
         beside_live: int,
+        market_closed: int | None = None,
         clock: Callable[[], float] = time.time,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
@@ -84,6 +97,7 @@ class SharedRateLimiter(RateLimiter):
         self._live = live
         self._background = background
         self._beside_live = beside_live
+        self._market_closed = background if market_closed is None else market_closed
         self._longest = max(seconds for _, seconds in limits)
         self._file_lock = threading.Lock()
         self._db: sqlite3.Connection | None = None
@@ -177,7 +191,8 @@ class SharedRateLimiter(RateLimiter):
         if not self._live:
             newest = db.execute("SELECT max(at) FROM sent WHERE live = 1").fetchone()[0]
             running = newest is not None and current - newest < _LIVE_WINDOW
-            cap = self._beside_live if running else self._background
+            alone = self._market_closed if _market_closed(current) else self._background
+            cap = self._beside_live if running else alone
             limit(cap, self._longest, "WHERE live = 0")
         if wait > 0:
             return wait

@@ -104,6 +104,7 @@ class UpstoxClient:
                 REQUEST_COUNT, limits, live=live,
                 background=config.background_requests_per_30_minutes,
                 beside_live=config.background_requests_beside_live,
+                market_closed=config.background_requests_market_closed,
             )  # fmt: skip
         # A transport of one's own does not reach Upstox, so it has nothing to share.
         self._limiter = limiter or RateLimiter(limits)
