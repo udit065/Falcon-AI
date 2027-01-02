@@ -4,6 +4,7 @@ import pytest
 from backtest_helpers import KEY, MONDAY, STOCK, Prices, bar, config, contract, ist, plan
 
 from falcon.backtest.config import ExitRule
+from falcon.backtest.market import REBUILT
 from falcon.backtest.trades import NO_MORE_PRICES, simulate
 from falcon.contracts import DataStatus, Greeks, OptionChain, OptionLeg
 from falcon.management import Held, advance
@@ -58,7 +59,28 @@ def test_stop_between_quotes_is_found_in_the_bar():
     out = go(Prices(bars=[bar(ist(MONDAY, 12), 100, 100, 60, 100)]))
     assert last(out) == ("STOP", ist(MONDAY, 12, 5))
     assert out.stopped and not out.ran_out
-    assert out.exits[0].price == pytest.approx(out.stop - 1)  # half the spread below the stop
+    assert out.exits[0].price == out.stop  # The stop is a bid: the spread is not taken off again.
+
+
+def test_a_bar_that_opens_within_half_a_spread_of_the_stop_sells_at_its_first_bid():
+    tuesday = ist(DAYS[1], 9, 15)
+    out = go(Prices([(tuesday, 71)], bars=[bar(tuesday, 71, 72, 60, 71)]))
+    assert out.stopped and out.exits[0].price == pytest.approx(70)
+
+
+@pytest.mark.parametrize(("source", "half"), [(REBUILT, 1), ("upstox", 0)])
+def test_only_an_assumed_spread_is_noted_for_other_scenarios(source, half):
+    prices = Prices([(ist(MONDAY, 12), 141), (ist(MONDAY, 13), 105)], source=source)
+    out = go(prices)
+    assert reasons(out) == ["TARGET 1", "TRAILING STOP"]
+    assert out.entry_half_spread == half
+    assert [e.half_spread for e in out.exits] == [0, half]  # A target is a level.
+    at_stop = go(Prices(bars=[bar(ist(MONDAY, 12), 100, 100, 60, 100)], source=source))
+    assert at_stop.exits[0].half_spread == 0  # And so is a stop inside a bar.
+    time = go(Prices(source=source))
+    assert (time.exits[0].reason, time.exits[0].half_spread) == ("TIME", half)
+    no_more = go(Prices(end=ist(MONDAY, 12), source=source))
+    assert (no_more.exits[0].reason, no_more.exits[0].half_spread) == (NO_MORE_PRICES, half)
 
 
 def test_gap_through_the_stop_fills_at_the_worse_open():

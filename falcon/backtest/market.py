@@ -14,6 +14,7 @@ from datetime import UTC, date, datetime, timedelta
 import numpy as np
 from sqlalchemy import Engine, func, select
 
+from falcon.backtest.config import SpreadConfig
 from falcon.backtest.stored import Recent
 from falcon.contracts import (
     Candle,
@@ -38,6 +39,7 @@ from falcon.data.sessions import at, known_at
 from falcon.universe import StoredUniverse
 
 REBUILT = "rebuilt-from-candles"
+_IST_SECONDS = 19_800
 
 
 class LookAheadError(RuntimeError):
@@ -156,6 +158,7 @@ def _check_chain(chain: OptionChain, as_of: datetime) -> None:
 class _Traded:
     bars: list[tuple[float, float, float | None, datetime]]  # close, volume, interest, known at
     interest_before: float | None
+    volume_before: float = 0  # in the last session before
 
 
 class RebuiltMarket:
@@ -163,7 +166,8 @@ class RebuiltMarket:
     where none were recorded at the time.
 
     A candle has the traded price, volume and open interest, but no bid or ask. They are set
-    around the last trade with an assumed spread, and one lot is assumed on each side. The
+    around the last trade with the spread that options with as much trading usually have
+    (`assumed_spread` in config/backtest.yaml), and one lot is assumed on each side. The
     source says "rebuilt", so a report can show how much of a result rests on that.
     """
 
@@ -172,7 +176,7 @@ class RebuiltMarket:
         base: MarketData,
         universe: Universe,
         engine: Engine,
-        spread_pct: float,
+        spread: SpreadConfig,
         max_age_minutes: float,
         past: PastBars | None = None,
     ) -> None:
@@ -180,7 +184,7 @@ class RebuiltMarket:
         self._past = past
         self._universe = universe
         self._sessions = session_factory(engine)
-        self._half = spread_pct / 200
+        self._spread = spread
         self._max_age = max_age_minutes * 60
         self._days = Recent(64)
         self._terms = Recent(200)
@@ -270,11 +274,15 @@ class RebuiltMarket:
             )  # fmt: skip
             bars: dict[str, dict[datetime, tuple]] = {key: {} for key in keys}
             before: dict[str, float | None] = {}
+            volumes: dict[str, tuple[date, float]] = {}  # of the last day before, by option
             times: dict[float, tuple[datetime, datetime]] = {}
             with self._sessions() as session:
                 for key, start, *values in session.execute(query):
                     if start < first:
                         before[key] = values[2]
+                        on = start.astimezone(IST).date()
+                        known_on, so_far = volumes.get(key, (on, 0.0))
+                        volumes[key] = on, values[1] + (so_far if known_on == on else 0.0)
                     else:
                         bars[key][start] = tuple(values)
             for key in keys if self._past is not None else ():
@@ -288,13 +296,27 @@ class RebuiltMarket:
                     begins, known = times[start]
                     if begins not in own:  # A bar stored by itself wins.
                         own[begins] = (close, volume, None if oi != oi else oi, known)
+                old = table[np.searchsorted(table[:, 0], week.timestamp()) : low]
+                if len(old):
+                    dates = (old[:, 0] + _IST_SECONDS) // 86400
+                    on = datetime.fromtimestamp(old[-1, 0], IST).date()
+                    volume = float(old[dates == dates[-1], 5].sum())
+                    # The same bars can be stored in both places, so they are not added up.
+                    volumes[key] = max(volumes.get(key, (on, volume)), (on, volume))
                 if key not in before and low and table[low - 1, 0] >= week.timestamp():
                     oi = float(table[low - 1, 6])
                     before[key] = None if oi != oi else oi
+            # An option that did not trade in the session before has no volume from it.
+            session_before = max((on for on, _ in volumes.values()), default=first.date())
+            unknown = (None, 0.0)
             return {
-                key: _Traded([own[start] for start in sorted(own)], before.get(key))
+                key: _Traded(
+                    [own[start] for start in sorted(own)], before.get(key),
+                    volume if on == session_before else 0.0,
+                )
                 for key, own in bars.items()
-            }
+                for on, volume in (volumes.get(key, unknown),)
+            }  # fmt: skip
 
         return self._days.get((symbol, expiry, day), read)
 
@@ -305,14 +327,19 @@ class RebuiltMarket:
         if not known:
             return None
         price, _, interest, seen = known[-1]
-        half = max(price * self._half, contract.tick_size / 2)
+        volume = sum(b[1] for b in known)
+        lots = max(volume, traded.volume_before) / contract.lot_size
+        minutes = (as_of - at(day, SESSION_OPEN)).total_seconds() / 60
+        half = max(
+            price * self._spread.percent(lots, minutes) / 200, contract.tick_size / 2
+        )
         status = freshness("NSE_FO|", seen, as_of, self._max_age)
         bid = price - half
         quote = Quote(
             instrument_key=contract.instrument_key, ltp=price,
             bid=bid if bid > 0 else None, ask=price + half,
             bid_qty=contract.lot_size if bid > 0 else None, ask_qty=contract.lot_size,
-            volume=sum(b[1] for b in known), oi=interest,
+            volume=volume, oi=interest,
             provenance=Provenance(
                 source=REBUILT, data_ts=seen, received_ts=as_of, status=status
             ),

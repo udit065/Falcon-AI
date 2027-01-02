@@ -23,7 +23,7 @@ from pydantic import BaseModel
 from falcon.backtest.collect import Setup
 from falcon.backtest.config import BacktestConfig
 from falcon.backtest.metrics import Metrics, Summary, measure, summarise
-from falcon.backtest.portfolio import Choice, Trade, run
+from falcon.backtest.portfolio import Choice, Scenario, Trade, run
 from falcon.backtest.strategies import BASE, STRATEGIES, Strategy
 from falcon.contracts import INITIAL_WEIGHTS
 from falcon.core.clock import IST
@@ -104,6 +104,8 @@ class StrategyReport(BaseModel):
     folds: list[FoldResult]
     out_of_sample: Summary
     stressed: Metrics  # the same trades with more slippage
+    lower_spread: Metrics  # the same trades with the lower and the higher assumed spread
+    higher_spread: Metrics
     monte_carlo: MonteCarlo | None
     holdout: Summary
     chosen: dict[str, float | str] | None  # from all days before the holdout
@@ -229,13 +231,15 @@ class _Walked:
     folds: list[FoldResult]
     trades: list[Trade]
     stressed: list[Trade]
+    lower: list[Trade]
+    higher: list[Trade]
     skipped: dict[str, int]
 
 
 def _walk(setups: Sequence[Setup], strategy: Strategy, plan: Split, cfg: BacktestConfig) -> _Walked:
     """Each test period starts with the full capital, so one lucky early period does not
     make every later trade bigger."""
-    out = _Walked([], [], [], {})
+    out = _Walked([], [], [], [], [], {})
     for fold in plan.folds:
         # The gap is longer than any holding time, so a training trade has ended before the
         # test starts. One that waited for a price longer than that is dropped.
@@ -248,8 +252,12 @@ def _walk(setups: Sequence[Setup], strategy: Strategy, plan: Split, cfg: Backtes
             result = run(test_setups, strategy, found[0], cfg)
             test = result.trades
             out.trades += test
-            stress = run(test_setups, strategy, found[0], cfg, cfg.validation.stress_slippage)
-            out.stressed += stress.trades
+            for kept, costs in (
+                (out.stressed, Scenario(slippage=cfg.validation.stress_slippage)),
+                (out.lower, Scenario(spread=cfg.assumed_spread.lower)),
+                (out.higher, Scenario(spread=cfg.assumed_spread.higher)),
+            ):
+                kept += run(test_setups, strategy, found[0], cfg, costs).trades
             for why, count in result.skipped.items():
                 out.skipped[why] = out.skipped.get(why, 0) + count
         choice = found[0] if found else None
@@ -353,6 +361,7 @@ def validate(
             StrategyReport(
                 name=strategy.name, weight=strategy.weight, missing=missing, folds=walked.folds,
                 out_of_sample=summarise(walked.trades, tested, capital), stressed=stressed,
+                lower_spread=measure(walked.lower), higher_spread=measure(walked.higher),
                 monte_carlo=luck, holdout=holdout,
                 chosen=choice and {
                     "min_score": choice.min_score, "min_lead": choice.min_lead,

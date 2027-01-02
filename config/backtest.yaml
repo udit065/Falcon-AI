@@ -6,7 +6,20 @@ entry_delay_minutes: 5       # provisional: from decision to order
 entry_window_minutes: 15     # provisional: after this an unfilled order is dropped
 max_quote_age_minutes: 15    # provisional: older prices can neither fill nor close a trade
 slippage_pct: 0.5            # provisional: of premium, on each side, on top of the bid/ask spread
-assumed_spread_pct: 2.0      # provisional: used only where bid and ask were never recorded
+
+# Used only where bid and ask were never recorded, which is every day before 30 December 2026.
+# Measured on the option chains that Falcon recorded on 31 December 2026 and 1 January 2027: 24,785
+# spreads of options with a delta of 0.35 to 0.75, all of the January 2027 expiry. So little can not
+# say what spreads were in other months or in a falling market. `by_lots` is the middle spread,
+# in % of the premium, of options that traded at least so many lots, today so far or on the
+# session before, whichever is more. Half of the recorded spreads were between about `lower` and
+# `higher` times that, and every report shows its result with those two as well.
+assumed_spread:              # provisional
+  by_lots: {0: 10.4, 10: 6.6, 25: 3.8, 50: 2.8, 100: 2.2, 250: 1.7, 500: 1.5, 1000: 1.2, 2500: 1.0, 5000: 0.9}
+  lower: 0.75
+  higher: 1.4
+  opening_minutes: 15        # from 9:15: spreads were about twice as wide
+  opening_times: 2
 
 # Entry range, stop and targets come from the live trade plan (falcon/decision/plan.py), and the
 # exits are those of paper trading (config/management.yaml). `standard` changes nothing. The others

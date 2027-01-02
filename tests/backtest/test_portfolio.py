@@ -6,7 +6,7 @@ from backtest_helpers import MONDAY, config, ist, setup
 from falcon.backtest.config import PortfolioConfig
 from falcon.backtest.costs import order_cost, rate_on
 from falcon.backtest.metrics import drawdown, measure, summarise
-from falcon.backtest.portfolio import Choice, daily_equity, run
+from falcon.backtest.portfolio import Choice, Scenario, daily_equity, run
 from falcon.backtest.strategies import BASE, COMPLETE, STRATEGIES, judge
 from falcon.backtest.trades import Exit
 from falcon.contracts import Component, OptionType
@@ -53,10 +53,27 @@ def test_size_comes_from_the_risk_limit():
 
 def test_a_stop_pays_slippage_and_more_of_it_under_stress():
     normal = run([setup(MONDAY, -1)], BASE, CHOICE, config()).trades[0]
-    stress = run([setup(MONDAY, -1)], BASE, CHOICE, config(), 2).trades[0]
+    stress = run([setup(MONDAY, -1)], BASE, CHOICE, config(), Scenario(slippage=2)).trades[0]
     assert normal.closed.sales[0].price == pytest.approx(70 * 0.995)
     assert stress.closed.sales[0].price == pytest.approx(70 * 0.99)
     assert normal.r < -1
+
+
+def test_another_spread_moves_only_the_prices_that_rest_on_it():
+    item = setup(MONDAY, -1)
+    made = item.candidates[OptionType.CE].outcomes
+    (stop,) = made["standard"].exits
+    assumed = stop.model_copy(update={"half_spread": 2})
+    made["standard"] = made["standard"].model_copy(
+        update={"entry_half_spread": 1, "exits": (assumed,)}
+    )
+    trade = run([item], BASE, CHOICE, config(), Scenario(spread=1.5)).trades[0]
+    assert trade.buy == pytest.approx(100.5 * 1.005)
+    assert trade.closed.sales[0].price == pytest.approx(69 * 0.995)
+    lower = run([item], BASE, CHOICE, config(), Scenario(spread=0.5)).trades[0]
+    assert lower.closed.sales[0].price == pytest.approx(71 * 0.995)
+    recorded = run([setup(MONDAY, -1)], BASE, CHOICE, config(), Scenario(spread=1.5)).trades[0]
+    assert recorded.closed.sales[0].price == pytest.approx(70 * 0.995)
 
 
 def test_premium_limits_size_as_in_the_live_risk_engine():

@@ -10,7 +10,7 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from falcon.backtest.collect import Setup, failures
-from falcon.backtest.config import BacktestConfig
+from falcon.backtest.config import BacktestConfig, SpreadConfig
 from falcon.backtest.metrics import Metrics
 from falcon.backtest.validate import StrategyReport, suggested_score
 from falcon.contracts import INITIAL_WEIGHTS, Component
@@ -135,10 +135,7 @@ def markdown(report: Report) -> str:
         "earlier than these."
     )
     if report.prices.get("rebuilt"):
-        out.append(
-            f"- Rebuilt prices come from traded prices with an assumed spread of "
-            f"{report.config.assumed_spread_pct:g}%. The real spread was not recorded."
-        )
+        out += _assumed(report.config.assumed_spread)
     if report.assumed_universe_setups:
         out.append(
             f"- {report.assumed_universe_setups} setups use a later stock list (survivorship bias)."
@@ -146,6 +143,21 @@ def markdown(report: Report) -> str:
     out += [f"- Not traded, {why}: {count}." for why, count in report.not_traded.items()]
     out += [f"- PROBLEM: {name} failed {n} times." for name, n in report.failed_engines.items()]
     return "\n".join(out) + "\n"
+
+
+def _assumed(spread: SpreadConfig) -> list[str]:
+    rows = sorted(spread.by_lots.items())
+    table = ", ".join(f"{pct:g}% from {lots:,} lots" for lots, pct in rows)
+    return [
+        "- ASSUMPTION: rebuilt prices come from traded prices, and their bid/ask spread was not "
+        "recorded. It is set by how much the option traded, today so far or in the session "
+        f"before: {table}, and {spread.opening_times:g} times that in the first "
+        f"{spread.opening_minutes} minutes of a day. These figures come from few recorded days "
+        "(see config/backtest.yaml), so other months can have been dearer or cheaper.",
+        f"- The rows with a lower and a higher spread price the same trades with "
+        f"{spread.lower:g} and {spread.higher:g} times that spread. Which trades are made, and "
+        "when they end, stays as it was.",
+    ]
 
 
 def _strategy(s: StrategyReport) -> list[str]:
@@ -170,6 +182,7 @@ def _strategy(s: StrategyReport) -> list[str]:
     out.append("")
     parts = [
         ("Out of sample", s.out_of_sample), ("With more slippage", s.stressed),
+        ("With a lower spread", s.lower_spread), ("With a higher spread", s.higher_spread),
         ("Holdout", s.holdout),
         *((f"{side} only", m) for side, m in s.out_of_sample.by_side.items()),
         *((f"Regime: {label}", m) for label, m in s.out_of_sample.by_regime.items()),

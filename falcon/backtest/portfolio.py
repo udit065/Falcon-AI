@@ -17,7 +17,7 @@ from falcon.backtest.config import BacktestConfig
 from falcon.backtest.costs import order_cost
 from falcon.backtest.size import lots_allowed
 from falcon.backtest.strategies import Strategy, View, judge
-from falcon.backtest.trades import Outcome
+from falcon.backtest.trades import Exit, Outcome
 from falcon.contracts import OptionType
 from falcon.core.clock import IST
 
@@ -67,16 +67,34 @@ class Closed:
         return (sale.price - self.buy) * sale.quantity - sale.cost - self.buy_cost * share
 
 
+@dataclass(frozen=True)
+class Scenario:
+    """Costs to try on the same trades: times the normal slippage and the assumed spread."""
+
+    slippage: float = 1
+    spread: float = 1
+
+    def buy(self, cfg: BacktestConfig, outcome: Outcome) -> float:
+        ask = outcome.entry + outcome.entry_half_spread * (self.spread - 1)
+        return ask * (1 + cfg.slippage_pct * self.slippage / 100)
+
+    def sell(self, cfg: BacktestConfig, exit: Exit) -> float:
+        bid = max(exit.price - exit.half_spread * (self.spread - 1), 0.0)
+        return bid * (1 - cfg.slippage_pct * self.slippage / 100) if exit.slips else bid
+
+
+NORMAL = Scenario()
+
+
 def close_out(
-    cfg: BacktestConfig, outcome: Outcome, lots: int, lot_size: int, slippage_multiple: float = 1
+    cfg: BacktestConfig, outcome: Outcome, lots: int, lot_size: int, costs: Scenario = NORMAL
 ) -> Closed:
     """The result of holding this many lots. Slippage worsens every fill except a target, which
-    is a limit order. The exits stay those found with the normal slippage."""
-    slip = cfg.slippage_pct * slippage_multiple / 100
-    quantity, buy = lots * lot_size, outcome.entry * (1 + slip)
+    is a limit order. The exits stay those found with the normal slippage and spread."""
+    quantity, buy = lots * lot_size, costs.buy(cfg, outcome)
     sales = []
     for part, exit in outcome.sold(lots):
-        price = exit.price * (1 - slip) if exit.slips else exit.price
+        price = costs.sell(cfg, exit)
         shares, day = part * lot_size, exit.at.astimezone(IST).date()
         # An option that expires worthless is not sold, so it costs nothing.
         cost = order_cost(cfg, day, price * shares, sell=True) if price else 0.0
@@ -157,7 +175,7 @@ def run(
     strategy: Strategy,
     choice: Choice,
     cfg: BacktestConfig,
-    slippage_multiple: float = 1,
+    costs: Scenario = NORMAL,
 ) -> Run:
     limits, result = cfg.portfolio, Run(strategy)
     cash = limits.capital
@@ -196,7 +214,7 @@ def run(
         else:
             assert candidate.contract is not None
             outcome, lot = candidate.outcomes[choice.exit], candidate.contract.lot_size
-            buy = outcome.entry * (1 + cfg.slippage_pct * slippage_multiple / 100)
+            buy = costs.buy(cfg, outcome)
             lots = lots_allowed(
                 cfg, buy, outcome.stop, lot, candidate.volume_lots, base, deployed, cash
             )
@@ -206,7 +224,7 @@ def run(
             trade = Trade(
                 symbol=setup.symbol, side=view.side, as_of=setup.as_of,  # type: ignore[arg-type]
                 regime=setup.regime, outcome=outcome,
-                closed=close_out(cfg, outcome, lots, lot, slippage_multiple), score=view.score,
+                closed=close_out(cfg, outcome, lots, lot, costs), score=view.score,
                 assumed_universe=setup.assumed_universe,
             )  # fmt: skip
             cash -= trade.buy * trade.quantity

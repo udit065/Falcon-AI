@@ -82,7 +82,7 @@ def test_a_stop_hit_while_the_program_was_off_is_found():
     bars = [bar(ist(10, 5), 48, 52), bar(ist(10, 10), 39, 47), bar(ist(10, 15), 47, 90)]
     (sale,) = go(held(), 85, bars=bars).sales
     assert (sale.reason, sale.at, sale.quantity) == (Reason.STOP, ist(10, 15), 300)
-    assert sale.price == 40 - 0.25  # Half the spread below the stop.
+    assert sale.price == 40  # The stop is a bid already, so the spread is not taken off again.
 
 
 def test_a_bar_that_opens_below_the_stop_sells_at_its_open():

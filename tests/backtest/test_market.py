@@ -3,6 +3,7 @@ from datetime import date, datetime, timedelta
 import pytest
 from backtest_helpers import ist
 
+from falcon.backtest.config import SpreadConfig
 from falcon.backtest.market import REBUILT, AssumedUniverse, GuardedMarket, LookAheadError
 from falcon.backtest.market import RebuiltMarket as Rebuilt
 from falcon.backtest.options import near_strikes
@@ -95,7 +96,7 @@ def stored(tmp_path):
             ]
         )
     base = DbMarketData(engine, DataConfig())
-    yield GuardedMarket(Rebuilt(base, fake, engine, 2.0, 15)), option, fake
+    yield GuardedMarket(Rebuilt(base, fake, engine, SpreadConfig(), 15)), option, fake
     engine.dispose()
 
 
@@ -109,6 +110,60 @@ def test_chain_is_rebuilt_from_candles_known_then(stored):
     assert (leg.quote.bid, leg.quote.ask) == pytest.approx((51.48, 52.52))
     assert (leg.quote.volume, leg.quote.oi, leg.prev_oi) == (500, 8100, 7000)
     assert market.quote(option.instrument_key, ist(DAY, 11)) == leg.quote
+
+
+def quoted(stored, spread, moment, *more):
+    """The rebuilt quote of the option, after storing more bars (start, volume) of it."""
+    _, option, fake = stored
+    engine = make_engine("sqlite://")
+    create_all(engine)
+    bars = [(ist(DAY, 10, 55), 2 * option.lot_size), *more]
+    with session_factory(engine).begin() as session:
+        for key, rows in ((STOCK, [(ist(DAY, 10, 55), 5)]), (option.instrument_key, bars)):
+            session.add_all(
+                CandleRow(
+                    instrument_key=key, timeframe="5m", start=start, open=100, high=100, low=100,
+                    close=100, volume=volume, oi=None, source="upstox-history",
+                    data_ts=known_at(key, start, Timeframe.M5),
+                    received_ts=ist(date(2026, 12, 29), 20), status="VALID",
+                )
+                for start, volume in rows
+            )  # fmt: skip
+    market = Rebuilt(DbMarketData(engine, DataConfig()), fake, engine, spread, 15)
+    (leg,) = market.chain("TESTCO", option.expiry, moment).legs
+    engine.dispose()
+    return leg.quote
+
+
+BY_LOTS = SpreadConfig(by_lots={0: 10, 5: 4, 50: 1}, opening_minutes=15, opening_times=2)
+
+
+def test_an_option_that_trades_more_has_a_smaller_assumed_spread(stored):
+    lot, eleven = stored[1].lot_size, ist(DAY, 11)
+    assert quoted(stored, BY_LOTS, eleven).spread_pct == pytest.approx(10)
+    today = (ist(DAY, 10, 50), 3 * lot)
+    assert quoted(stored, BY_LOTS, eleven, today).spread_pct == pytest.approx(4)
+    later = (ist(DAY, 11), 90 * lot)  # not known yet at 11:00
+    assert quoted(stored, BY_LOTS, eleven, later).spread_pct == pytest.approx(10)
+
+
+def test_the_session_before_counts_when_it_was_busier(stored):
+    lot, eleven, before = stored[1].lot_size, ist(DAY, 11), DAY - timedelta(days=1)
+    two = [(ist(before, 11), 30 * lot), (ist(before, 12), 20 * lot)]
+    assert quoted(stored, BY_LOTS, eleven, *two).spread_pct == pytest.approx(1)
+    older = (ist(before - timedelta(days=1), 11), 90 * lot)  # not the session before
+    assert quoted(stored, BY_LOTS, eleven, older, (ist(before, 11), lot)).spread_pct == (
+        pytest.approx(10)
+    )
+
+
+def test_the_spread_is_wider_in_the_first_minutes():
+    assert (BY_LOTS.percent(0, 14), BY_LOTS.percent(0, 15)) == (20, 10)
+
+
+def test_the_spread_table_must_start_at_zero():
+    with pytest.raises(ValueError, match="start at 0"):
+        SpreadConfig(by_lots={10: 2})
 
 
 def test_old_rebuilt_prices_are_stale(stored):
@@ -127,7 +182,7 @@ def test_recorded_chain_wins_over_a_rebuilt_one(stored):
     _, option, fake = stored
     engine = make_engine("sqlite://")
     create_all(engine)
-    market = Rebuilt(fake, fake, engine, 2.0, 15)
+    market = Rebuilt(fake, fake, engine, SpreadConfig(), 15)
     assert market.chain("TESTCO", option.expiry, ist(DAY, 11)).provenance.source == "synthetic"
 
 
