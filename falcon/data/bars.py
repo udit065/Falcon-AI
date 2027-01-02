@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from pydantic import ValidationError
 
@@ -51,6 +51,7 @@ class _Instrument:
     def __init__(self, since: datetime) -> None:
         self.since = since
         self.volume: float | None = None
+        self.day: date | None = None  # of the newest trade that counted
         self.bar: _Bar | None = None
         self.done: datetime | None = None
 
@@ -83,8 +84,10 @@ class BarBuilder:
         if trade.at.date() < seen_at.date():
             # The feed repeats the last trade of an earlier day, with that day's volume, until
             # the first one of today. Today's volume starts at zero.
-            state.volume = 0.0
+            if state.day != seen_at.date():
+                state.volume = 0.0
             return None
+        state.day = trade.at.date()
         before = state.volume if state.volume is not None else trade.day_volume
         state.volume = max(before, trade.day_volume)
         if not in_session(key, trade.at):

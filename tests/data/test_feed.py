@@ -178,6 +178,17 @@ def test_yesterdays_volume_does_not_count_today(box):
     assert second.volume == 200
 
 
+def test_an_old_trade_repeated_later_does_not_reset_the_volume(box):
+    feed = make(box)
+    push(box, feed, ist(MON, 9, 14), 99, 50000, traded=ist(date(2026, 12, 25), 15, 20))
+    push(box, feed, ist(MON, 9, 15, 2), 100, 300)
+    push(box, feed, ist(MON, 9, 19), 99, 50000, traded=ist(date(2026, 12, 25), 15, 20))
+    push(box, feed, ist(MON, 9, 21), 101, 900)
+    push(box, feed, ist(MON, 9, 24), 101, 1000)
+    feed._ready.extend(feed._bars.flush(ist(MON, 9, 25, 5)))
+    assert [b.volume for _, b in feed._ready] == [300, 700]
+
+
 def test_a_slow_clock_does_not_lose_bars(box):
     """The computer's clock is a third of a second behind the exchange's, so a bar can be
     complete before its end has come here."""
