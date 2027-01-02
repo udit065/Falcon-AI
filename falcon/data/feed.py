@@ -84,11 +84,14 @@ class LiveFeed:
         self.last_message_at: datetime | None = None
 
     async def run(self, stop: asyncio.Event) -> None:
-        """Runs until `stop` is set. Only a rejected token ends it earlier."""
+        """Runs until `stop` is set. A rejected token ends it earlier, and so does the end of
+        the upkeep or the repair: without them prices arrive but are not saved."""
         helpers = [
             asyncio.create_task(self._upkeep(stop)),
             asyncio.create_task(self._repair(stop)),
         ]
+        for helper in helpers:
+            helper.add_done_callback(lambda _: stop.set())
         failures = 0
         try:
             while not stop.is_set():
@@ -112,9 +115,12 @@ class LiveFeed:
                 await self._sleep(random.uniform(longest / 2, longest))
         finally:
             stop.set()
-            await asyncio.gather(*helpers)
+            ended = await asyncio.gather(*helpers, return_exceptions=True)
             await asyncio.to_thread(self.maintain)
             await asyncio.to_thread(self.save_quotes, self._clock())
+            for error in ended:
+                if isinstance(error, BaseException):
+                    raise error  # The program then ends, and Falcon starts it again.
 
     async def _listen(self, socket: Any, stop: asyncio.Event) -> None:
         self.connections += 1
@@ -262,12 +268,12 @@ class LiveFeed:
 
     async def _upkeep(self, stop: asyncio.Event) -> None:
         while not stop.is_set():
-            # Closing bars stays on the event loop, where messages are handled too.
-            self._ready.extend(self._bars.flush(self._clock()))
-            for key in self._bars.dropped:
-                self._holes.setdefault(key, self._clock() + _FILL_DELAY)
-            self._bars.dropped.clear()
             try:
+                # Closing bars stays on the event loop, where messages are handled too.
+                self._ready.extend(self._bars.flush(self._clock()))
+                for key in self._bars.dropped:
+                    self._holes.setdefault(key, self._clock() + _FILL_DELAY)
+                self._bars.dropped.clear()
                 await asyncio.to_thread(self.maintain)
             except Exception as error:  # A failed write or download is tried again.
                 self._log.add(Issue.API_FAILURE, FEED, "upkeep", why=type(error).__name__)

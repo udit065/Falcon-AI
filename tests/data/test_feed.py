@@ -130,6 +130,65 @@ def test_a_bar_joined_halfway_is_not_saved(box):
     assert feed._bars.dropped == {KEY}
 
 
+def test_an_open_outside_its_own_minute_costs_only_that_bar(box):
+    """Upstox sent such minutes for futures that hardly trade, and no price was saved after."""
+    client = FakeClient(box.clock, [bar(ist(MON, 10), 200)])
+    feed = make(box, client, keys=(KEY, FUTURE))
+    for key in (KEY, FUTURE):
+        push(box, feed, ist(MON, 9, 59, 50), 200, 1000, key=key)
+        push(box, feed, ist(MON, 10, 0, 0), 200, 1000, key=key)
+    feed._bars.dropped.clear()  # The bars at 9:55 were joined halfway.
+    odd = (ist(MON, 10), 190, 200, 200, 200)  # Opens at 190 and never trades below 200.
+    push(box, feed, ist(MON, 10, 0, 1), 200, 1010, key=FUTURE, minute=odd)
+    push(box, feed, ist(MON, 10, 0, 2), 200, 1010, key=FUTURE, minute=odd)
+    push(box, feed, ist(MON, 10, 0, 3), 100, 1010)
+    box.clock.now = ist(MON, 10, 5, 30)
+    assert [key for key, _ in feed._bars.flush(box.clock())] == [KEY]
+    assert feed._bars.dropped == {FUTURE}
+    feed._holes = {FUTURE: box.clock()}
+    assert feed.fill_one_hole() and client.asked == [FUTURE]
+    (got,) = box.market.candles(FUTURE, Timeframe.M5, box.clock(), 9)
+    assert got.open == 200 and box.issues() == {"INVALID": 1}
+
+
+def test_a_bar_that_cannot_be_built_costs_only_that_bar(box):
+    feed = make(box, keys=(KEY, FUTURE))
+    for key in (FUTURE, KEY):
+        push(box, feed, ist(MON, 9, 59, 50), 100, 1000, key=key)
+        push(box, feed, ist(MON, 10, 0, 1), 100, 1010, key=key)
+    feed._bars.dropped.clear()  # The bars at 9:55 were joined halfway.
+    feed._bars._state[FUTURE].bar.open = 500
+    # Its next trade is kept too, as the start of the next bar.
+    push(box, feed, ist(MON, 10, 5, 1), 101, 1020, key=FUTURE)
+    assert feed._bars._state[FUTURE].bar.close == 101 and feed._bars.dropped == {FUTURE}
+    assert [key for key, _ in feed._bars.flush(ist(MON, 10, 6))] == [KEY]
+    assert box.issues() == {"INVALID": 1}
+
+
+def test_yesterdays_volume_does_not_count_today(box):
+    feed = make(box)
+    friday = ist(date(2026, 12, 25), 15, 20)
+    push(box, feed, ist(MON, 9, 5), 99, 50000, traded=friday, kind=wire.INITIAL)
+    push(box, feed, ist(MON, 9, 15, 2), 100, 300)
+    push(box, feed, ist(MON, 9, 19), 101, 700)
+    ((_, first),) = feed._bars.flush(ist(MON, 9, 20, 5))
+    assert first.start == ist(MON, 9, 15) and first.volume == 700
+    push(box, feed, ist(MON, 9, 21), 101, 900)
+    ((_, second),) = feed._bars.flush(ist(MON, 9, 25, 5))
+    assert second.volume == 200
+
+
+def test_an_old_trade_repeated_later_does_not_reset_the_volume(box):
+    feed = make(box)
+    push(box, feed, ist(MON, 9, 14), 99, 50000, traded=ist(date(2026, 12, 25), 15, 20))
+    push(box, feed, ist(MON, 9, 15, 2), 100, 300)
+    push(box, feed, ist(MON, 9, 19), 99, 50000, traded=ist(date(2026, 12, 25), 15, 20))
+    push(box, feed, ist(MON, 9, 21), 101, 900)
+    push(box, feed, ist(MON, 9, 24), 101, 1000)
+    feed._ready.extend(feed._bars.flush(ist(MON, 9, 25, 5)))
+    assert [b.volume for _, b in feed._ready] == [300, 700]
+
+
 def test_a_slow_clock_does_not_lose_bars(box):
     """The computer's clock is a third of a second behind the exchange's, so a bar can be
     complete before its end has come here."""
@@ -317,6 +376,49 @@ def test_a_rejected_token_stops_the_feed(box):
 
     with pytest.raises(UpstoxAuthError):
         asyncio.run(go())
+
+
+@pytest.mark.parametrize("helper", ["_upkeep", "_repair"])
+def test_the_feed_ends_when_it_can_no_longer_save(box, helper):
+    """It must not go on with prices that arrive and are never stored."""
+    box.clock.now = ist(MON, 11)
+
+    async def broken(stop):
+        raise KeyError("bug")
+
+    async def go():
+        async def connect(url):
+            return Socket(box.clock, [])  # Connected, and nothing ever ends it.
+
+        feed = make(box, connect=connect)
+        setattr(feed, helper, broken)
+        running = asyncio.create_task(feed.run(asyncio.Event()))
+        ended, _ = await asyncio.wait({running}, timeout=10)
+        assert ended
+        await running
+
+    with pytest.raises(KeyError, match="bug"):
+        asyncio.run(go())
+
+
+def test_the_upkeep_survives_an_error(box, monkeypatch):
+    box.clock.now = ist(MON, 11)
+
+    async def go():
+        stop, calls = asyncio.Event(), []
+        feed = make(box)
+
+        def flush(moment):
+            calls.append(moment)
+            if len(calls) > 1:
+                stop.set()
+            raise KeyError("bug")
+
+        monkeypatch.setattr(feed._bars, "flush", flush)
+        await asyncio.wait_for(feed._upkeep(stop), 20)
+        return len(calls)
+
+    assert asyncio.run(go()) == 2 and box.issues() == {"API_FAILURE": 2}
 
 
 def test_a_failed_repair_is_tried_again(box):
