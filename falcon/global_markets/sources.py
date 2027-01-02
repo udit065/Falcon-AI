@@ -22,9 +22,12 @@ from falcon.core.clock import IST
 from falcon.global_markets.config import GlobalConfig, Instrument
 from falcon.global_markets.web import PublicWeb, WebError, dig, parse_xml
 
-CLOSE = "global_close"
+# Until January 2027 the kind was "global_close". Those rows have wrong dates and are not read.
+CLOSE = "global_session_close"
 MACRO = "macro"
 NEW_YORK = ZoneInfo("America/New_York")
+_HOUR = timedelta(hours=1)
+_HOURLY_DAYS = 80
 
 _TREASURY = "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml"
 _NY_FED = "https://markets.newyorkfed.org/api/rates/unsecured/effr/search.json"
@@ -57,30 +60,79 @@ def known_from(instrument: Instrument, day: date, delay_minutes: int) -> datetim
 def closes(
     client: Upstox, config: GlobalConfig, name: str, received: datetime
 ) -> list[ExternalItem]:
-    """The daily closes of one instrument. A session that is not over yet is left out."""
+    """The closes of one instrument, built from its hourly prices, whose times are right.
+
+    Upstox's daily candles carry wrong dates: Tokyo's are a trading day early, Monday's Brent
+    and USD/INR have the weekend's date, and the Dow's Monday often replaces its Friday. Read
+    as they are, they would show a close before it happened. So a daily candle only completes a
+    session that the hourly prices show and whose end they do not have yet, as in the morning
+    after a New York session.
+    """
     instrument = config.instruments[name]
+    zone, delay = ZoneInfo(instrument.zone), timedelta(minutes=config.close_delay_minutes)
     last = received.astimezone(IST).date()
     first = last - timedelta(days=config.history_days)
-    # "^" stays as it is: the read-only check refuses percent codes that it does not know.
-    key = quote(instrument.key, safe="^")
-    data = client.get(f"/v3/historical-candle/{key}/days/1/{last}/{first}")
-    out: dict[date, ExternalItem] = {}
-    for row in (data or {}).get("candles") or []:
-        try:
-            day, close = datetime.fromisoformat(row[0]).date(), number(row[4])
-        except (TypeError, ValueError, IndexError):
-            continue
-        if close is None or close <= 0:
-            continue
-        known = known_from(instrument, day, config.close_delay_minutes)
+    sessions: dict[date, list[tuple[datetime, list[float]]]] = {}
+    end = last
+    while end >= first:  # Upstox gives at most a quarter of hourly prices at a time.
+        start = max(first, end - timedelta(days=_HOURLY_DAYS - 1))
+        for begins, prices in _candles(client, instrument, "hours/1", start, end):
+            local = begins.astimezone(zone)
+            day = local.date()
+            if local >= datetime.combine(day, instrument.closes, zone) + delay:
+                day += timedelta(days=1)  # Brent and USD/INR go on in the next day's session.
+            while day.weekday() > 4:
+                day += timedelta(days=1)
+            sessions.setdefault(day, []).append((begins, prices))
+        end = start - timedelta(days=1)
+    daily: dict[date, float] | None = None
+    out: list[ExternalItem] = []
+    for day, bars in sorted(sessions.items()):
+        if len({price for _, prices in bars for price in prices}) == 1:
+            continue  # A holiday: only the old price was repeated.
+        begins, prices = max(bars)
+        known, close = known_from(instrument, day, config.close_delay_minutes), prices[3]
+        ended = begins + _HOUR
+        over = datetime.combine(day, instrument.closes, zone)
+        if over.astimezone(IST).date() >= last and ended < over:
+            # The newest hours are not out yet, so the last price here is not the close.
+            if daily is None:
+                week = last - timedelta(days=7)
+                candles = _candles(client, instrument, "days/1", week, last)
+                daily = {at.date(): found[3] for at, found in candles}
+            if day not in daily:
+                continue
+            close = daily[day]
+        else:
+            known = max(known, ended.astimezone(IST))
         if known > received:
             continue
-        out[day] = ExternalItem(
-            kind=CLOSE, key=f"{name}|{day}", disclosed=True,
-            payload={"instrument": name, "day": str(day), "close": close},
-            provenance=Provenance(source="upstox-history", data_ts=known, received_ts=received),
+        out.append(
+            ExternalItem(
+                kind=CLOSE, key=f"{name}|{day}", disclosed=True,
+                payload={"instrument": name, "day": str(day), "close": close},
+                provenance=Provenance(source="upstox-history", data_ts=known, received_ts=received),
+            )
         )  # fmt: skip
-    return [out[day] for day in sorted(out)]
+    return out
+
+
+def _candles(
+    client: Upstox, instrument: Instrument, unit: str, first: date, last: date
+) -> list[tuple[datetime, list[float]]]:
+    """Start and open, high, low, close of each candle. Broken ones are left out."""
+    # "^" stays as it is: the read-only check refuses percent codes that it does not know.
+    key = quote(instrument.key, safe="^")
+    data = client.get(f"/v3/historical-candle/{key}/{unit}/{last}/{first}")
+    out = []
+    for row in (data or {}).get("candles") or []:
+        try:
+            begins, prices = datetime.fromisoformat(row[0]), [number(v) for v in row[1:5]]
+        except (TypeError, ValueError, IndexError):
+            continue
+        if begins.tzinfo and len(prices) == 4 and all(p is not None and p > 0 for p in prices):
+            out.append((begins, prices))
+    return out
 
 
 # Economic figures

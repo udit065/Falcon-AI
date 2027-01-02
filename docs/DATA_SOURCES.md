@@ -4,7 +4,7 @@ What modules 13 and 14 read, and what each site's terms say. Terms were checked 
 
 | Source | Used for | Terms |
 |---|---|---|
-| Upstox, daily candles of its [global instruments](https://upstox.com/developer/api-documentation/announcements/global-instruments) | Foreign indices, USD/INR, Brent | Private use only, storage allowed ([usage policy](https://upstox.com/developer/api-documentation/api-usage-policy)) |
+| Upstox, hourly and daily candles of its [global instruments](https://upstox.com/developer/api-documentation/announcements/global-instruments) | Foreign indices, USD/INR, Brent | Private use only, storage allowed ([usage policy](https://upstox.com/developer/api-documentation/api-usage-policy)) |
 | Upstox [News](https://upstox.com/developer/api-documentation/get-news) | News about each stock, last seven days | As above. Only `category=instrument_keys`: the other categories read the account |
 | [US Treasury](https://home.treasury.gov/treasury-daily-interest-rate-xml-feed) | US 10-year yield | The site offers this feed for automatic use; no separate reuse terms were found |
 | [New York Fed](https://www.newyorkfed.org/privacy/termsofuse) | US policy rate range | Automatic access and storage allowed, with its notice shown |
@@ -27,7 +27,9 @@ World news as well: twelve hours of GDELT files (about 67 MB) were read in half 
 
 When world news has not been looked up, the news answer is UNKNOWN even if company news is there, because the requirement document treats missing data as UNKNOWN and forbids a guessed confirmation. The company headlines are still shown.
 
+Foreign closes on 2 January 2027, against the official figures from late August 2026 on. Upstox's daily candles carry wrong dates: the Nikkei's are a trading day early (moves agree with the official ones at 0.15 as dated, 0.98 a day later), Monday's Brent and USD/INR carry the weekend's date, and the Dow's Monday often has Friday's date and replaces it. Closes are therefore built from hourly prices. Built that way, the Nikkei's closes match (median gap 0.00%, agreement of moves 0.995) and the days left out are holidays only. Closes of the US indices can differ from the official ones by a few tenths of a percent, because Upstox sometimes stops before the closing auction. What Upstox calls US Tech 100 is the Nasdaq Composite.
+
 Not yet:
 
 - **US consumer prices.** The bureau refused, because its daily allowance without a key is shared by everyone behind one internet address, and the cloud's was used up. Until it answers, US inflation is UNKNOWN. It does not affect the score.
-- **Upstox**, which needs the token. Check that `python -m falcon.global_markets refresh` reports new closes for all ten instruments and that they match another source for two or three days. Upstox does not document which day a foreign daily candle is stamped with; the code takes it as that market's own trading day.
+- **Last night's New York closes in the morning.** Upstox seems to give the hourly prices of a day only after that day, so until then the daily candle completes the session. On a weekday morning, check that `python -m falcon.global_markets show` gives last night's moves.

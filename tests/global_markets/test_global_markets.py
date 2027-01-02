@@ -18,6 +18,7 @@ from falcon.global_markets import GlobalMarketsEngine
 from falcon.global_markets.config import Driver, load, load_sectors
 from falcon.global_markets.readings import Problem, Reading
 from falcon.global_markets.sources import (
+    CLOSE,
     closes,
     ecb_deposit,
     fed_range,
@@ -51,7 +52,7 @@ def series(name: str, last_move: float, n: int = 60, last: date = LAST) -> list[
         known = known_from(CFG.instruments[name], day, CFG.close_delay_minutes)
         out.append(
             ExternalItem(
-                kind="global_close", key=f"{name}|{day}", disclosed=True,
+                kind=CLOSE, key=f"{name}|{day}", disclosed=True,
                 payload={"instrument": name, "day": str(day), "close": price},
                 provenance=Provenance(source="made-up", data_ts=known, received_ts=known),
             )
@@ -220,9 +221,9 @@ def test_backfilled_closes_serve_the_past_and_macro_does_not():
     config = DataConfig()
     store = ExternalStore(engine, config, QualityLog(session_factory(engine)), clock=lambda: AS_OF)
     items = everything(brent=0.05)
-    first = store.save("global_close", None, [i for i in items if i.kind == "global_close"])
+    first = store.save(CLOSE, None, [i for i in items if i.kind == CLOSE])
     store.save("macro", None, [i for i in items if i.kind == "macro"])
-    again = store.save("global_close", None, [i for i in items if i.kind == "global_close"])
+    again = store.save(CLOSE, None, [i for i in items if i.kind == CLOSE])
     assert first.new == 600 and again.new == 0
     data = DbMarketData(engine, config)
     world = GlobalMarketsEngine(CFG, load_sectors())
@@ -238,33 +239,100 @@ def test_backfilled_closes_serve_the_past_and_macro_does_not():
 
 
 class FakeUpstox:
-    def __init__(self, rows):
-        self.rows, self.paths = rows, []
+    """Hourly and daily candles, answered by date as Upstox does, newest first."""
+
+    def __init__(self, hours=(), days=()):
+        self.rows, self.paths = {"hours": hours, "days": days}, []
 
     def get(self, path, params=None):
         assert_read_only_request("GET", path)
         self.paths.append(path)
-        return {"candles": self.rows}
+        unit, _, last, first = path.split("/")[-4:]
+        return {
+            "candles": [
+                row for row in reversed(self.rows[unit])
+                if row is None or len(row) < 5 or first <= row[0][:10] <= last
+            ]
+        }  # fmt: skip
 
 
-def test_closes_skip_bad_rows_and_running_sessions():
-    rows = [
-        ["2026-12-30T00:00:00+05:30", 1, 1, 1, 105, 0, 0],  # not over yet
-        ["2026-12-29T00:00:00+05:30", 1, 1, 1, 104, 0, 0],
-        ["2026-12-28T00:00:00+05:30", 1, 1, 1, 0, 0, 0],
-        ["2026-12-25T00:00:00+05:30", 1, 1, 1, None, 0, 0],
-        ["broken"], None,
-        ["2026-12-24T00:00:00+05:30", 1, 1, 1, 103, 0, 0],
+def bar(start: str, *prices) -> list:
+    """Started at this time in India. One price stands for all four."""
+    return [f"2026-{start}:00+05:30", *(prices * 4)[:4], 0, 0]
+
+
+def dated(items) -> list:
+    return [(i.payload["day"], i.payload["close"]) for i in items]
+
+
+def test_closes_come_from_hourly_prices_and_skip_bad_rows():
+    hours = [
+        bar("12-23T20:00", 100, 101, 99, 100), bar("12-24T02:00", 101),
+        bar("12-24T20:00", 101, 102, 100, 102), bar("12-25T02:00", 103),
+        ["broken"], None, bar("12-25T02:00", None), bar("12-25T02:00", 0),
     ]  # fmt: skip
-    client = FakeUpstox(rows)
+    client = FakeUpstox(hours)
     found = closes(client, CFG, "sp500", AS_OF)
-    assert [(i.payload["day"], i.payload["close"]) for i in found] == [
-        ("2026-12-24", 103), ("2026-12-29", 104)
-    ]  # fmt: skip
+    assert dated(found) == [("2026-12-23", 101), ("2026-12-24", 103)]
     assert client.paths == [
-        "/v3/historical-candle/GLOBAL_INDEX%7C^GSPC/days/1/2026-12-30/2026-08-22"
+        "/v3/historical-candle/GLOBAL_INDEX%7C^GSPC/hours/1/2026-12-30/2026-10-12",
+        "/v3/historical-candle/GLOBAL_INDEX%7C^GSPC/hours/1/2026-10-11/2026-08-22",
     ]
-    assert closes(FakeUpstox(None), CFG, "sp500", AS_OF) == []
+    assert closes(FakeUpstox(), CFG, "sp500", AS_OF) == []
+
+
+def test_tokyo_has_the_day_on_which_it_traded():
+    """Its daily candles are a trading day early, and Monday's has the weekend's date."""
+    hours = [
+        bar("12-25T05:30", 60493, 60500, 60400, 60445), bar("12-25T11:30", 60268),
+        bar("12-27T10:30", 60245),
+        bar("12-28T05:30", 60099, 60100, 60000, 60079), bar("12-28T11:30", 59946, 59947),
+        bar("12-28T20:30", 59947),  # midnight in Tokyo
+    ]  # fmt: skip
+    daily = [bar("12-24T00:00", 60268), bar("12-27T00:00", 59946)]
+    found = closes(FakeUpstox(hours, daily), CFG, "nikkei", AS_OF)
+    assert dated(found) == [("2026-12-25", 60268), ("2026-12-28", 59947)]
+    assert found[1].provenance.data_ts == datetime(2026, 12, 28, 12, 30, tzinfo=IST)
+
+
+def test_a_close_is_never_seen_before_the_hour_of_its_price_ended():
+    hours = [bar("12-24T20:00", 101, 102, 100, 102), bar("12-25T02:00", 103)]
+    at = datetime(2026, 12, 25, 2, 45, tzinfo=IST)
+    assert closes(FakeUpstox(hours), CFG, "sp500", at) == []
+    (found,) = closes(FakeUpstox(hours), CFG, "sp500", datetime(2026, 12, 26, 3, tzinfo=IST))
+    assert found.provenance.data_ts == datetime(2026, 12, 25, 3, tzinfo=IST)
+
+
+def test_a_day_that_only_repeats_the_old_price_is_a_holiday():
+    hours = [
+        bar("12-24T20:00", 101, 102, 100, 102), bar("12-25T02:00", 103),
+        bar("12-25T19:00", 103.5), bar("12-26T02:00", 103.5),
+    ]  # fmt: skip
+    assert dated(closes(FakeUpstox(hours), CFG, "sp500", AS_OF)) == [("2026-12-24", 103)]
+
+
+def test_the_daily_candle_completes_last_night_only():
+    """In the morning, the hours after midnight in India are not out yet."""
+    hours = [
+        bar("12-28T20:00", 100, 101, 99, 100), bar("12-29T02:00", 102),
+        bar("12-29T20:00", 102, 104, 101, 103), bar("12-29T23:00", 103),
+    ]  # fmt: skip
+    daily = [bar("12-28T00:00", 999), bar("12-29T00:00", 105), bar("12-30T00:00", 106)]
+    found = closes(FakeUpstox(hours, daily), CFG, "sp500", AS_OF)
+    assert dated(found) == [("2026-12-28", 102), ("2026-12-29", 105)]
+    assert found[1].provenance.data_ts == datetime(2026, 12, 30, 3, tzinfo=IST)
+    # Without that candle the session waits; a price from before its end is not its close.
+    assert dated(closes(FakeUpstox(hours), CFG, "sp500", AS_OF)) == [("2026-12-28", 102)]
+
+
+def test_mondays_brent_starts_on_sunday_evening():
+    hours = [
+        bar("12-25T02:30", 88, 88.5, 87, 88), bar("12-28T04:30", 88.4, 89, 88, 88.5),
+        bar("12-29T02:30", 88.2, 88.3, 88, 88.1), bar("12-29T04:30", 88.1, 88.4, 88, 88.3),
+    ]  # fmt: skip
+    daily = [bar("12-27T00:00", 88.18)]
+    found = closes(FakeUpstox(hours, daily), CFG, "brent", AS_OF)
+    assert dated(found) == [("2026-12-24", 88), ("2026-12-28", 88.1)]
 
 
 def web(answer, **options) -> PublicWeb:
