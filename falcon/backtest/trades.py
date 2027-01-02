@@ -55,6 +55,11 @@ class Exit(Model):
     price: float
     reason: str  # a `falcon.management.Reason`, or NO_MORE_PRICES
     slips: bool  # False for a limit order or a settlement
+    half_spread: float = Field(
+        default=0, ge=0,
+        description="The part of an assumed spread in the price. 0 where the spread was recorded, "
+        "and for a target or a stop inside a bar: their level is a bid already.",
+    )
 
 
 class Outcome(Model):
@@ -62,6 +67,7 @@ class Outcome(Model):
 
     entry_at: AwareDatetime
     entry: float
+    entry_half_spread: float = Field(default=0, ge=0, description="As for an exit")
     stop: float
     lots: int = Field(gt=0, description="The largest size the limits allow, as simulated")
     booked: tuple[float, float, float]  # share of the lots sold after each target
@@ -201,8 +207,11 @@ def simulate(
     for name, position in open_.items():
         held = position.held
         position.exits.append(
-            Exit(at=held.last_bid_at, price=held.last_bid, reason=NO_MORE_PRICES, slips=True)
-        )
+            Exit(
+                at=held.last_bid_at, price=held.last_bid, reason=NO_MORE_PRICES, slips=True,
+                half_spread=held.half_spread if view.assumed else 0,
+            )
+        )  # fmt: skip
         done[name] = position.outcome(quote, view.kind)
     return {name: done[name] for name in cfg.exits}
 
@@ -227,6 +236,7 @@ class _View:
         self._bars: list[Candle] = []
         self._read_to = bought_at
         self._sources: set[str] = set()
+        self.assumed = False  # whether the newest spread was assumed
         self.move(bought_at)
 
     @property
@@ -238,7 +248,9 @@ class _View:
     def move(self, now: datetime) -> None:
         quote = self._data.quote(self._key, now)
         if usable(quote, now, self._cfg.management.max_quote_age_minutes):
-            self._sources.add(quote.provenance.source)  # type: ignore[union-attr]
+            source = quote.provenance.source  # type: ignore[union-attr]
+            self._sources.add(source)
+            self.assumed = source == REBUILT
         opening = at(now.astimezone(IST).date(), SESSION_OPEN)
         count = (now - max(self._read_to, opening)) // FIVE_MINUTES + 1
         known = self._bars[-1].start if self._bars else None
@@ -276,7 +288,7 @@ class _Position:
         self.exits: list[Exit] = []
         self.marks = {held.bought_at.astimezone(IST).date(): held.last_bid}
 
-    def check(self, now: datetime, data: MarketData) -> None:
+    def check(self, now: datetime, data: _View) -> None:
         before = self.held.targets_hit
         advice = advance(self.held, now, data, self.rules)
         self.held = advice.held
@@ -290,17 +302,26 @@ class _Position:
                 moment = sale.at if sale else advice.sales[-1].at if advice.sales else now
                 price = (plan.target1, plan.target2, plan.target3)[number - 1]
                 self.exits.append(Exit(at=moment, price=price, reason=reason, slips=False))
+        half = self.held.half_spread if data.assumed else 0
+        levels = {level.price for level in self.held.stops}
         self.exits += [
-            Exit(at=s.at, price=s.price, reason=reason, slips=s.slips)
+            Exit(
+                at=s.at, price=s.price, reason=reason, slips=s.slips,
+                half_spread=half if s.slips and s.price not in levels else 0,
+            )
             for reason, s in sales.items()
-        ]
+        ]  # fmt: skip
         if self.held.last_bid_at > self.held.bought_at:
             self.marks[self.held.last_bid_at.astimezone(IST).date()] = self.held.last_bid
 
     def outcome(self, bought: Quote, kind) -> Outcome:
         held = self.held
         return Outcome(
-            entry_at=held.bought_at, entry=bought.ask, stop=held.stops[0].price, lots=self.lots,
+            entry_at=held.bought_at, entry=bought.ask,
+            entry_half_spread=(
+                (bought.ask - bought.bid) / 2 if bought.provenance.source == REBUILT else 0
+            ),
+            stop=held.stops[0].price, lots=self.lots,
             booked=self.rules.booked_after_target, exits=tuple(self.exits),
             reached_target1=held.targets_hit >= 1, reached_target2=held.targets_hit >= 2,
             marks=self.marks, prices=kind,

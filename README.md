@@ -145,7 +145,7 @@ What to know about this data:
 
 - `python -m falcon.backtest run --from 2024-10-04 --test-stocks` tests the 50 stocks that were traded most before the first day of the data. They were chosen by what was known then, so the choice does not flatter the result, but it says nothing about other stocks. Names typed by hand are for a first look: such a run never supports a strategy.
 - Without `--test-stocks`, a day can be tested once all options of all stocks for that day are loaded. Until then a backtest leaves it out. The AI models need no options, so they can be trained once step 2 of 3 is done.
-- It has 5-minute prices, volume and open interest, but no bid or ask. Spreads are assumed.
+- It has 5-minute prices, volume and open interest, but no bid or ask. Spreads are assumed from how much an option trades; the report says so and also shows a lower and a higher spread.
 - An open interest of 0 is stored as unknown. In old contracts many are 0 where that cannot be true.
 - A stock that was delisted, merged or got a new ISIN may be missing from the old lists.
 - After a split or bonus, older contracts are rescaled to today's shares. Those that traded while it happened are left out.

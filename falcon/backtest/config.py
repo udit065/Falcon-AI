@@ -69,6 +69,29 @@ class EarlyLook(Settings):
     last_expiry: date
 
 
+class SpreadConfig(Settings):
+    """The bid/ask spread to assume where none was recorded."""
+
+    by_lots: dict[Annotated[int, Field(ge=0)], Annotated[float, Field(gt=0, lt=100)]] = {0: 2.0}
+    lower: Annotated[float, Field(gt=0, le=1)] = 0.75
+    higher: Annotated[float, Field(ge=1)] = 1.4
+    opening_minutes: Annotated[int, Field(ge=0)] = 15
+    opening_times: Annotated[float, Field(ge=1)] = 2
+
+    @model_validator(mode="after")
+    def _starts_at_zero(self) -> Self:
+        if 0 not in self.by_lots:
+            raise ValueError("by_lots must say what an option has that traded less: start at 0.")
+        if max(self.by_lots.values()) * self.opening_times * self.higher >= 200:
+            raise ValueError("A spread of 200% or more would leave no bid.")
+        return self
+
+    def percent(self, lots: float, minutes: float) -> float:
+        """In % of the premium. `lots` traded, `minutes` since the market opened."""
+        found = self.by_lots[max(least for least in self.by_lots if least <= lots)]
+        return found * (self.opening_times if minutes < self.opening_minutes else 1)
+
+
 class BacktestConfig(Settings):
     """See config/backtest.yaml for what each value means."""
 
@@ -77,7 +100,7 @@ class BacktestConfig(Settings):
     entry_window_minutes: Count = 15
     max_quote_age_minutes: Positive = 15
     slippage_pct: Percent = 0.5
-    assumed_spread_pct: Annotated[float, Field(gt=0, lt=100)] = 2.0
+    assumed_spread: SpreadConfig = SpreadConfig()
     exits: Annotated[dict[str, ExitRule], Field(min_length=1)] = {
         "standard": ExitRule()
     }

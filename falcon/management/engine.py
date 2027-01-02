@@ -7,7 +7,7 @@ no database and stores nothing, which lets live runs and backtests use the same 
 
 Rules, on the unfavourable side:
 - All levels are bid prices, because that is what a seller gets. Half the spread is taken off
-  the traded prices in bars.
+  the traded prices in bars, and only off those: a stop is a bid already.
 - In a bar, the stop comes before the targets, and it is the stop that was in force when the
   bar began.
 - A stop sells at the price found, which after a gap is worse than the stop. A target never
@@ -269,7 +269,7 @@ class _Walk:
             end = bar.start + FIVE_MINUTES
             stop = self.held.stop_at(bar.start)
             if bar.low - half <= stop.price:
-                self._stopped(stop, min(stop.price, bar.open) - half, end)
+                self._stopped(stop, min(stop.price, bar.open - half), end)
                 return
             self._rise(bar.high - half, end)
             close = max(bar.close - half, self.held.plan.contract.tick_size)

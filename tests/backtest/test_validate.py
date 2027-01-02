@@ -145,6 +145,24 @@ def test_report_is_written(tmp_path):
     stored = json.loads((tmp_path / "run" / "report.json").read_text(encoding="utf-8"))
     assert stored["days"] == len(DAYS)
     assert stored["data_share"]["ai_model"] == 0
+    assert "ASSUMPTION" not in page  # These prices were recorded.
+
+
+def test_the_report_states_the_assumed_spread_and_shows_two_others():
+    setups = market(0.6)
+    for item in setups:
+        for candidate in item.candidates.values():
+            for name, out in candidate.outcomes.items():
+                exits = tuple(e.model_copy(update={"half_spread": 2.0}) for e in out.exits)
+                candidate.outcomes[name] = out.model_copy(
+                    update={"prices": "rebuilt", "entry_half_spread": 2.0, "exits": exits}
+                )
+    reports = validate(setups, DAYS, CFG)
+    base = named(reports)
+    assert base.lower_spread.net > base.out_of_sample.net > base.higher_spread.net
+    page = report.markdown(report.build(setups, DAYS, CFG, reports))
+    assert "ASSUMPTION" in page and "2% from 0 lots" in page
+    assert "| With a lower spread |" in page and "| With a higher spread |" in page
 
 
 def test_same_input_same_report():

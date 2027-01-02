@@ -59,7 +59,7 @@ def open_market(engine: Engine, cfg: BacktestConfig, assume_universe: bool):
     past = PastBars(engine)
     base = StoredMarket(engine, load_data_config(), past)
     rebuilt = RebuiltMarket(
-        base, universe, engine, cfg.assumed_spread_pct, cfg.max_quote_age_minutes, past
+        base, universe, engine, cfg.assumed_spread, cfg.max_quote_age_minutes, past
     )
     return GuardedMarket(rebuilt), universe
 

@@ -18,7 +18,7 @@ from sqlalchemy.exc import OperationalError
 
 from falcon.backtest import backup as backups
 from falcon.backtest.backup import Backup, BackupError, check_private, restore
-from falcon.backtest.config import EarlyLook
+from falcon.backtest.config import EarlyLook, SpreadConfig
 from falcon.backtest.config import load as load_config
 from falcon.backtest.market import RebuiltMarket
 from falcon.backtest.past import (
@@ -264,12 +264,17 @@ def test_loads_lists_contracts_and_prices(desk):
     assert DbMarketData(desk.engine, desk.config).candles(key, Timeframe.M5, moment, 3) == ()
 
     universe = StoredUniverse(desk.engine)
-    rebuilt = RebuiltMarket(market, universe, desk.engine, 2, 30, PastBars(desk.engine))
+    spread = SpreadConfig(by_lots={0: 20, 5: 10})
+    rebuilt = RebuiltMarket(market, universe, desk.engine, spread, 30, PastBars(desk.engine))
     chain = rebuilt.chain("STAYS", EXPIRIES[1], moment)
     assert [leg.contract.strike for leg in chain.legs] == [100, 100, 200][: len(chain.legs)]
     assert chain.legs[0].prev_oi == 900
     quote = rebuilt.quote(key, moment)
     assert quote.bid < 7 < quote.ask and "rebuilt" in quote.provenance.source
+    # 5 minutes after 9:15, so twice the 20% of an option that traded under 5 lots.
+    assert (quote.bid, quote.ask) == pytest.approx((5.6, 8.4))
+    # The bars loaded by `past` count as well: two of 10 on the 19th.
+    assert rebuilt._day("STAYS", EXPIRIES[1], moment.date())[key].volume_before == 20
 
 
 def test_the_first_test_uses_stocks_chosen_before_it(desk):

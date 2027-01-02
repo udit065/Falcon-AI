@@ -45,11 +45,12 @@ def plan(option=None):
 class Prices:
     """An option whose bid is 99 and ask 101 until told otherwise from a given time on."""
 
-    def __init__(self, changes=(), bars=(), end=None, status=DataStatus.VALID):
+    def __init__(self, changes=(), bars=(), end=None, status=DataStatus.VALID, source="test"):
         self.changes = sorted(changes, key=lambda c: c[0])
         self.bars = {b.start: b for b in bars}
         self.end = end
         self.status = status
+        self.source = source
         self.asked = []
 
     def quote(self, key, as_of):
@@ -65,7 +66,7 @@ class Prices:
         return Quote(
             instrument_key=key, ltp=mid, bid=mid - 1, ask=mid + 1,
             provenance=Provenance(
-                source="test", data_ts=as_of, received_ts=as_of, status=self.status
+                source=self.source, data_ts=as_of, received_ts=as_of, status=self.status
             ),
         )  # fmt: skip
 
