@@ -4,7 +4,7 @@ Finds and explains BUY CE and BUY PE opportunities in NSE stock options.
 
 **Paper trading only.** There is no code that places orders, and none may be added. Indices are used as context, never traded. Options are never sold to open a position.
 
-Status: the shared foundation is ready. The engines are being built; see [the build plan](docs/BUILD_PLAN.md).
+**To use Falcon on Windows, read the [user manual](docs/USER_MANUAL.md).** The rest of this page is for the command line. How the parts fit together is in [the build plan](docs/BUILD_PLAN.md).
 
 ## Set up
 
@@ -21,26 +21,14 @@ No token is needed for the tests. For real market data, copy `.env.example` to `
 
 ## Start everything
 
-On Windows, double-click `Open Falcon.bat` and leave its window open. The first time, it sets everything up. Elsewhere:
+On Windows, double-click `Open Falcon.bat`; the [user manual](docs/USER_MANUAL.md#start-and-stop) has the details, also on starting by itself. Elsewhere:
 
 ```
 pip install -e ".[web,stream]"
 python -m falcon.start
 ```
 
-The best time is before 8:30 in the morning; later also works, but it first has to load missing prices. It opens the dashboard, and with the tokens in `.env` it does the rest by itself:
-
-- before the market opens: the day's stock list, foreign markets and missing price history
-- in market hours: live prices, hourly news, Telegram alerts and a scan every 10 minutes (`config/start.yaml`), the first one ten minutes after live prices began
-- after 15:50: the day's final prices, a scan on closing prices, company events and results, and after 19:30 the investors' numbers
-
-Close the window to stop everything. Starting again repeats nothing that is done. The computer must stay on: an open lid and a power cable are enough, because Falcon keeps Windows awake while it works. If something stops, its last words are in `var/logs`. Do not run `falcon.data live` or `falcon.telegram run` in another window beside it. Paper trading (below) is not part of it.
-
-## Start it while you sleep
-
-On Windows, double-click `Start Falcon by itself.bat` and choose 1. Windows then wakes the computer at 8:00 from Monday to Friday and starts Falcon. The same file turns it off again. In the evening leave the laptop asleep with the lid open and signed in, not shut down. Plug it in if you can: a battery may be empty before the market closes, and Falcon only warns you once it is low. Some laptops ignore the timer, so try it for one morning.
-
-If Falcon crashes, it starts again after a minute. It keeps the computer awake until the day's prices are in. With Telegram set up it writes once each market morning that it works, and when live prices stop. If the computer never woke, it cannot write: no message by 9:45 means that it did not start.
+It runs the dashboard, live prices, news, scans and Telegram alerts at the right times of the day. Scans come every 10 minutes (`config/start.yaml`). Starting again repeats nothing that is done. What each program printed is in `var/logs`. Do not run `falcon.data live` or `falcon.telegram run` in another window beside it. Paper trading (below) is not part of it.
 
 Without a laptop, [a rented Linux server](docs/SERVER.md) does the same.
 
@@ -50,17 +38,18 @@ Without a laptop, [a rented Linux server](docs/SERVER.md) does the same.
 python -m falcon.dashboard          # add --demo to see the made-up stocks again
 ```
 
-It opens in the browser and can be reached only from your own computer. Until a real scan is stored it shows made-up stocks, under a red banner that says so. It is dark at first; the button at the top right of every page switches to the light theme and back, and the choice is kept.
-
 ## Telegram alerts
 
-Alerts come from the same stored signals as the dashboard. They are off until you do this once:
+Setting them up is in the [user manual](docs/USER_MANUAL.md#alerts-on-your-phone). From the command line:
 
-1. In Telegram, write to **@BotFather**, send `/newbot`, and put the token it gives you in `.env` as `TELEGRAM_BOT_TOKEN`.
-2. Send your new bot any message, then double-click `Open Falcon.bat`. It asks whether the chat it found is yours and fills in `TELEGRAM_CHAT_ID`. (`python -m falcon.telegram chat-id` only shows it.)
-3. Run `python -m falcon.telegram test`. A message arrives.
+```
+python -m falcon.telegram preview    # what an alert looks like, sends nothing
+python -m falcon.telegram chat-id    # shows the chat id after you wrote to the bot
+python -m falcon.telegram test       # sends a test message
+python -m falcon.telegram run        # sends new alerts while it is open
+```
 
-`python -m falcon.telegram run` then sends new alerts while it is open. `preview` shows what an alert looks like and sends nothing. Each BUY and EXIT is a message of its own. The new setups on watch from one scan come together in one message, once a day for each option; `include_watch` in `config/telegram.yaml` turns them off.
+`include_watch` in `config/telegram.yaml` turns the setups on watch off.
 
 ## Scan the market
 
@@ -97,7 +86,7 @@ Good results alone never count: the stock must have moved the same way since. St
 
 ## What a scan shows
 
-Each stock gets a decision with its reasons, risks and what would invalidate it. A WATCH shows the option, entry range, stop and three targets, but it is not a buy signal, and the score is not a chance of profit.
+Each stock gets a decision with its reasons, risks and what would invalidate it. The words are explained in the [user manual](docs/USER_MANUAL.md#what-the-words-mean).
 
 BUY CE and BUY PE stay switched off until three things exist: a minimum score that backtests support (`min_buy_score` in `config/decision.yaml`), the portfolio risk check, and a probability validated on past trades.
 
@@ -141,7 +130,7 @@ Days before the first stored stock list are left out. `--assume-universe` includ
 
 ## Load the past
 
-Double-click `Load past prices.bat`, or run:
+The [user manual](docs/USER_MANUAL.md#load-past-prices) has the easy way. From the command line:
 
 ```
 python -m falcon.backtest past                          # everything since October 2024
@@ -150,7 +139,7 @@ python -m falcon.backtest backup                        # copy it to a private G
 python -m falcon.backtest restore                       # and back into an empty database
 ```
 
-It needs an Upstox account on the Plus plan; the read-only Analytics Token in `.env` is enough. It first loads ten months of options for the five stocks under `early_look` in `config/backtest.yaml`, which takes about an hour, for a first look: `python -m falcon.backtest run RELIANCE HDFCBANK ICICIBANK BHARTIARTL SBIN --from 2025-09-01 --to 2026-05-29`. Five stocks picked by hand can't show that a strategy works, and the report says so. It loads the F&O stock list of every past day, including stocks that NSE has removed since, then the stocks' prices, then futures and options: first since 2024 for the 50 stocks of the first test, then for all others, newest six expiries first. Everything takes days, so stop it whenever you like: it goes on where it stopped. If an error stops it, Telegram tells you why. Falcon also warns there a day before the Upstox token ends. Upstox says that it counts these requests apart from those for live prices. Falcon trusts that from 4 PM to 8:15 AM and on weekends, and by day once it has seen it hold; if Upstox refuses, the download goes back to what live prices and scans leave over. It stops at 25% battery or below 3 GB of free disk space.
+It needs an Upstox account on the Plus plan; the read-only Analytics Token in `.env` is enough. It first loads ten months of options for the five stocks under `early_look` in `config/backtest.yaml`, which takes about an hour, for a first look: `python -m falcon.backtest run RELIANCE HDFCBANK ICICIBANK BHARTIARTL SBIN --from 2025-09-01 --to 2026-05-29`. Five stocks picked by hand can't show that a strategy works, and the report says so. It loads the F&O stock list of every past day, including stocks that NSE has removed since, then the stocks' prices, then futures and options: first since 2024 for the 50 stocks of the first test, then for all others, newest six expiries first. Everything takes days. If an error stops it, Telegram tells you why. Falcon also warns there a day before the Upstox token ends. Upstox says that it counts these requests apart from those for live prices. Falcon trusts that from 4 PM to 8:15 AM and on weekends, and by day once it has seen it hold; if Upstox refuses, the download goes back to what live prices and scans leave over.
 
 What to know about this data:
 
