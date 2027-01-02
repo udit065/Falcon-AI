@@ -104,7 +104,7 @@ class StrategyReport(BaseModel):
     folds: list[FoldResult]
     out_of_sample: Summary
     stressed: Metrics  # the same trades with more slippage
-    lower_spread: Metrics  # the same trades with the lower and the higher assumed spread
+    lower_spread: Metrics  # the same setups with the lower and the higher spread
     higher_spread: Metrics
     monte_carlo: MonteCarlo | None
     holdout: Summary

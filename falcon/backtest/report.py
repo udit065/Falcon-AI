@@ -154,9 +154,10 @@ def _assumed(spread: SpreadConfig) -> list[str]:
         f"before: {table}, and {spread.opening_times:g} times that in the first "
         f"{spread.opening_minutes} minutes of a day. These figures come from few recorded days "
         "(see config/backtest.yaml), so other months can have been dearer or cheaper.",
-        f"- The rows with a lower and a higher spread price the same trades with "
-        f"{spread.lower:g} and {spread.higher:g} times that spread. Which trades are made, and "
-        "when they end, stays as it was.",
+        f"- The rows with a lower and a higher spread price the same setups with "
+        f"{spread.lower:g} and {spread.higher:g} times that spread. The option chosen and the time "
+        "of each sale stay as they were. The number of lots follows the risk limits again, so a "
+        "few trades can be smaller, larger, added or left out.",
     ]
 
 
