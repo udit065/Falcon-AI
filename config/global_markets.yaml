@@ -3,10 +3,11 @@
 # Foreign markets are context only. Nothing here is traded.
 
 # Upstox's own keys, checked in its global.json.gz of 29 December 2026. `closes` is local time in
-# `zone`; summer time is handled by the zone. A close counts as known `close_delay_minutes` later.
+# `zone`; summer time is handled by the zone. IXIX is called
+# US Tech 100 there, but its prices are those of the Nasdaq Composite. A close counts as known `close_delay_minutes` later.
 instruments:
   sp500: {key: "GLOBAL_INDEX|^GSPC", label: S&P 500, zone: America/New_York, closes: "16:00"}
-  us_tech: {key: "GLOBAL_INDEX|IXIX", label: US Tech 100, zone: America/New_York, closes: "16:00"}
+  us_tech: {key: "GLOBAL_INDEX|IXIX", label: Nasdaq Composite, zone: America/New_York, closes: "16:00"}
   dow: {key: "GLOBAL_INDEX|^DJI", label: Dow Jones, zone: America/New_York, closes: "16:00"}
   ftse: {key: "GLOBAL_INDEX|^FTSE", label: FTSE 100, zone: Europe/London, closes: "16:35"}
   dax: {key: "GLOBAL_INDEX|^GDAXI", label: DAX, zone: Europe/Berlin, closes: "17:35"}
